@@ -341,18 +341,28 @@ export function checkoutPaymentRequiredEmail(details: {
   aircraft?: string | null
   amountDue: string
   invoiceNumber?: string | null
+  /** Set when the checkout flight time was paid from the block time package. */
+  blockTimeDeduction?: { deducted: number; after: number } | null
 }) {
+  const bt = details.blockTimeDeduction ?? null
   return {
     subject: `Payment required for your checkout flight (${details.invoiceNumber || details.bookingReference || 'Invoice'}) — OZ Rent A Plane`,
     html: renderBaseTemplate({
       headline: 'Payment Required for Checkout Flight',
-      message:
-        'Your checkout flight assessment has been reviewed and your official Tax Invoice has been generated. Payment is required before your solo clearance / checkout certification can be finalized. You can pay online via credit/debit card or via direct bank transfer.',
+      message: bt
+        ? `Your checkout flight assessment has been reviewed and your official Tax Invoice has been generated. Your flight time (${bt.deducted.toFixed(1)} hours) was paid from your block time package, so only the remaining charges below are due. Payment is required before your solo clearance / checkout certification can be finalized.`
+        : 'Your checkout flight assessment has been reviewed and your official Tax Invoice has been generated. Payment is required before your solo clearance / checkout certification can be finalized. You can pay online via credit/debit card or via direct bank transfer.',
       details: [
         ...(details.bookingReference ? [{ label: 'Booking Reference', value: details.bookingReference }] : []),
         ...(details.aircraft ? [{ label: 'Aircraft', value: details.aircraft }] : []),
         ...(details.flightDate ? [{ label: 'Flight Date', value: details.flightDate }] : []),
         ...(details.invoiceNumber ? [{ label: 'Invoice Number', value: details.invoiceNumber }] : []),
+        ...(bt
+          ? [
+              { label: 'Block Time Deducted', value: `${bt.deducted.toFixed(1)} hours` },
+              { label: 'Block Time Remaining', value: `${bt.after.toFixed(1)} hours` },
+            ]
+          : []),
         { label: 'Amount Due (Inc. GST)', value: details.amountDue },
       ],
       extraHtml: `

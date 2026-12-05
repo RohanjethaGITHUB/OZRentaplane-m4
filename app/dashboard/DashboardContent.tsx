@@ -22,6 +22,8 @@ import SuccessModal from '@/components/ui/SuccessModal'
 import BlockTimeTopupCard from './pricing/BlockTimeTopupCard'
 import { pendingPurchaseDisplay } from '@/lib/payments/block-time-purchase-status'
 import { createBlockTimePurchaseIntent } from '@/app/actions/payment'
+import { createBlockTimeBankTransferPurchase } from '@/app/actions/block-time-bank-transfer'
+import { ONLINE_PAYMENTS_ENABLED } from '@/lib/payments/online-payments'
 
 // ── Exported types ────────────────────────────────────────────────────────────
 
@@ -1032,44 +1034,72 @@ export default function DashboardContent({
                   )}
 
                   <div className="mt-5 flex flex-col gap-2.5 font-sans">
-                    {isClearedToFly ? (
-                      <button
-                        type="button"
-                        disabled={purchasing}
-                        onClick={async () => {
-                          try {
-                            setPurchasing(true)
-                            setPurchaseError('')
-                            await createBlockTimePurchaseIntent(selectedPackage.id)
-                          } catch (err: any) {
-                            setPurchasing(false)
-                            setPurchaseError(err?.message || 'Failed to start Stripe checkout.')
-                          }
-                        }}
-                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#f59e0b] px-6 py-3.5 text-[13px] font-bold uppercase tracking-[0.14em] text-white shadow-sm transition-all hover:bg-[#e08c00] disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {purchasing ? (
-                          <>
-                            <span className="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>
-                            <span>Opening Stripe Checkout...</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="material-symbols-outlined text-[18px]">lock</span>
-                            <span>Proceed to Stripe Checkout (${Number(selectedPackage.total_price).toLocaleString('en-AU')})</span>
-                          </>
-                        )}
-                      </button>
+                    {/* Block time can be bought before checkout clearance (lib/promotions.ts
+                        canPurchaseBlockTime); only blocked/archived accounts are refused, server-side. */}
+                    {profile?.account_status !== 'blocked' && profile?.account_status !== 'archived' ? (
+                      <>
+                        {/* Bank transfer is always available; it reserves the package and
+                            opens the bank transfer page (reference + receipt upload). */}
+                        <button
+                          type="button"
+                          disabled={purchasing}
+                          onClick={async () => {
+                            try {
+                              setPurchasing(true)
+                              setPurchaseError('')
+                              await createBlockTimeBankTransferPurchase(selectedPackage.id)
+                            } catch (err: any) {
+                              setPurchasing(false)
+                              setPurchaseError((err?.message || 'Failed to start the purchase.').replace(/^OVERAGE_UNPAID:\s*/, ''))
+                            }
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#f59e0b] px-6 py-3.5 text-[13px] font-bold uppercase tracking-[0.14em] text-white shadow-sm transition-all hover:bg-[#e08c00] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {purchasing ? (
+                            <>
+                              <span className="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>
+                              <span>Starting...</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="material-symbols-outlined text-[18px]">account_balance</span>
+                              <span>Pay by Bank Transfer (${Number(selectedPackage.total_price).toLocaleString('en-AU')})</span>
+                            </>
+                          )}
+                        </button>
+                        {ONLINE_PAYMENTS_ENABLED ? (
+                          <button
+                            type="button"
+                            disabled={purchasing}
+                            onClick={async () => {
+                              try {
+                                setPurchasing(true)
+                                setPurchaseError('')
+                                await createBlockTimePurchaseIntent(selectedPackage.id)
+                              } catch (err: any) {
+                                setPurchasing(false)
+                                setPurchaseError((err?.message || 'Failed to start Stripe checkout.').replace(/^OVERAGE_UNPAID:\s*/, ''))
+                              }
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#152d5a]/15 bg-white px-6 py-3 text-[12px] font-bold uppercase tracking-[0.14em] text-[#152d5a] transition-all hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <span className="material-symbols-outlined text-[18px]">credit_card</span>
+                            <span>Pay by Card (Stripe)</span>
+                          </button>
+                        ) : null}
+                      </>
                     ) : (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
-                        <p className="font-semibold text-[13px]">Checkout clearance required</p>
+                        <p className="font-semibold text-[13px]">Purchases unavailable</p>
                         <p className="text-[12px] mt-1 leading-relaxed">
-                          Block Time can be purchased once your checkout flight is cleared by an instructor.
+                          Your account cannot purchase block time right now. Please contact OZ Rent A Plane.
                         </p>
                       </div>
                     )}
                     <p className="text-center text-[12px] text-[#64748b]">
-                      You will be sent to Stripe checkout to complete payment securely.
+                      {ONLINE_PAYMENTS_ENABLED
+                        ? 'Bank transfer: you will get the account details and a payment reference on the next page. Card payments go through Stripe checkout.'
+                        : 'You will get the account details and a payment reference on the next page. Online card payment is temporarily unavailable.'}
                     </p>
                   </div>
                 </div>

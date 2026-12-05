@@ -675,7 +675,7 @@ export async function POST(req: Request) {
             .from("invoices")
             .select("id")
             .eq("booking_id", overageInvoice.booking_id)
-            .eq("status", "awaiting");
+            .in("status", ["awaiting", "bank_transfer_pending_review"]);
 
           if (!remainingAwaiting || remainingAwaiting.length === 0) {
             await supabase
@@ -1480,30 +1480,29 @@ export async function POST(req: Request) {
         }
 
         // Deduct block time hours if booking utilized a block time package
+        // Idempotent per booking (migration 125): a replayed event or a
+        // re-submitted flight gives back the earlier deduction first.
         if (isBlockTime && blockPackageId && blockHoursDeducted > 0) {
-          const hoursAfter = blockHoursRemainingAfter != null ? blockHoursRemainingAfter : 0;
-          await supabase
-            .from("pilot_block_time_purchases")
-            .update({
-              hours_remaining: hoursAfter,
-              status: hoursAfter <= 0 ? "exhausted" : "active",
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", blockPackageId);
-
-          await supabase
-            .from("pilot_block_time_usage")
-            .insert({
-              purchase_id: blockPackageId,
+          const { error: deductionErr } = await supabase.rpc("set_booking_block_time_deduction", {
+            p_booking_id: bookingId,
+            p_purchase_id: blockPackageId,
+            p_hours: blockHoursDeducted,
+            p_overage_hours: blockOverageHours,
+            p_overage_amount: blockOverageAmountCents / 100,
+          });
+          if (deductionErr) {
+            // Payment is already taken; alert the team instead of failing the webhook.
+            logErr("set_booking_block_time_deduction FAILED (post-flight card payment)", deductionErr);
+            await supabase.from("verification_events").insert({
               user_id: customerId,
-              booking_id: bookingId,
-              invoice_id: null,
-              hours_deducted: blockHoursDeducted,
-              overflow_hours: blockOverageHours,
-              overflow_amount: Math.round(blockOverageAmountCents / 100),
-              hours_before: blockHoursBefore ?? 0,
-              hours_after: hoursAfter,
+              actor_role: "system",
+              event_type: "message",
+              title: "Block time hours not deducted — manual follow-up required",
+              body: `Card payment for booking ${bookingId} was received, but ${blockHoursDeducted}h could not be deducted from block time package ${blockPackageId}: ${deductionErr.message}. Please correct the package balance manually.`,
+              is_read: false,
+              email_status: "pending",
             });
+          }
 
           void emitBlockTimeUpdated(customerId);
         }

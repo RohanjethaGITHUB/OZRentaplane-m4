@@ -1,7 +1,12 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useCallback, useEffect, useMemo, useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import { createBlockTimeTopupIntent } from '@/app/actions/payment'
+import {
+  getBlockTimeTopupBankTransferState,
+  submitBlockTimeTopupBankTransfer,
+} from '@/app/actions/block-time-bank-transfer'
 import {
   blockTimeTopupMinimumHours,
   blockTimeTopupExtensionDays,
@@ -42,9 +47,33 @@ export default function BlockTimeTopupCard({
   const minHours = blockTimeTopupMinimumHours(hoursPurchased)
   const extensionDays = blockTimeTopupExtensionDays(validityDays)
 
+  const router = useRouter()
   const [hoursInput, setHoursInput] = useState(String(minHours))
   const [error, setError] = useState('')
   const [isPending, startTransition] = useTransition()
+  // Bank transfer is always available; card only while online payments are on.
+  const [method, setMethod] = useState<'stripe' | 'bank_transfer'>(ONLINE_PAYMENTS_ENABLED ? 'stripe' : 'bank_transfer')
+  const [bankState, setBankState] = useState<Awaited<ReturnType<typeof getBlockTimeTopupBankTransferState>> | null>(null)
+  const [receipt, setReceipt] = useState<File | null>(null)
+  const [submitted, setSubmitted] = useState(false)
+
+  const loadBankState = useCallback(async () => {
+    try {
+      setBankState(await getBlockTimeTopupBankTransferState(purchaseId))
+    } catch {
+      setBankState(null)
+    }
+  }, [purchaseId])
+
+  useEffect(() => {
+    void loadBankState()
+  }, [loadBankState])
+
+  const pendingReview = bankState?.latest?.status === 'pending_review' ? bankState.latest : null
+  const lastReviewNote =
+    bankState?.latest && (bankState.latest.status === 'resubmission_requested' || bankState.latest.status === 'rejected')
+      ? bankState.latest
+      : null
 
   const hours = useMemo(() => {
     const parsed = Number(hoursInput)
@@ -53,7 +82,9 @@ export default function BlockTimeTopupCard({
   }, [hoursInput])
 
   const belowMinimum = hours !== null && hours + 1e-9 < minHours
-  const canSubmit = ONLINE_PAYMENTS_ENABLED && hours !== null && !belowMinimum && !isPending
+  const canSubmit =
+    hours !== null && !belowMinimum && !isPending && !pendingReview &&
+    (method === 'stripe' ? ONLINE_PAYMENTS_ENABLED : Boolean(receipt))
 
   const cost = hours !== null ? Math.round(hours * ratePerHour * 100) / 100 : null
   const newBalance = hours !== null ? Math.round((hoursRemaining + hours) * 100) / 100 : null
@@ -65,9 +96,23 @@ export default function BlockTimeTopupCard({
     setError('')
     startTransition(async () => {
       try {
+        if (method === 'bank_transfer') {
+          if (!receipt) {
+            setError('Please choose your bank transfer receipt to upload.')
+            return
+          }
+          const fd = new FormData()
+          fd.append('receipt', receipt)
+          await submitBlockTimeTopupBankTransfer(purchaseId, hours, bankState?.suggestedReference ?? '', fd)
+          setReceipt(null)
+          setSubmitted(true)
+          await loadBankState()
+          router.refresh()
+          return
+        }
         await createBlockTimeTopupIntent(purchaseId, hours)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start the top-up.')
+        setError(err instanceof Error ? err.message.replace(/^OVERAGE_UNPAID:\s*/, '') : 'Failed to start the top-up.')
       }
     })
   }
@@ -176,31 +221,121 @@ export default function BlockTimeTopupCard({
         </div>
       </div>
 
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <button
-          type="button"
-          onClick={handleTopup}
-          disabled={!canSubmit}
-          aria-busy={isPending || undefined}
-          className="w-full sm:w-auto rounded-xl bg-[#f59e0b] px-6 py-3 text-[12px] font-bold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#e08c00] disabled:cursor-not-allowed disabled:opacity-60 flex items-center justify-center gap-2 text-center"
-        >
-          <LoadingButtonContent loading={isPending} loadingLabel="Starting…">
-            {hours !== null && cost !== null && !belowMinimum
-              ? `Top up ${hours}h for ${formatAud(cost)}`
-              : 'Top up'}
-          </LoadingButtonContent>
-        </button>
-        {ONLINE_PAYMENTS_ENABLED ? (
-          <p className="text-[11px] text-[#4b6390]/80">
-            You will be sent to Stripe checkout to complete payment securely. Prices include GST.
-          </p>
-        ) : (
-          <p className="flex items-center gap-1.5 text-[12px] font-semibold text-[#4b6390]">
-            <span className="material-symbols-outlined text-[16px]">credit_card_off</span>
-            Pay online: temporarily unavailable. Please contact OZ Rent A Plane to top up by bank transfer.
-          </p>
-        )}
-      </div>
+      {pendingReview ? (
+        <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-amber-900">
+          <span className="material-symbols-outlined text-[18px] shrink-0">hourglass_top</span>
+          <div className="text-[12px] leading-relaxed">
+            <p className="font-semibold">
+              {submitted ? 'Receipt received — thank you.' : 'Top-up awaiting verification.'}
+            </p>
+            <p className="mt-0.5">
+              Your bank transfer for +{pendingReview.hours}h ({formatAud(pendingReview.amount)}) is being checked by the team.
+              The hours are added as soon as it is approved — you will get an email.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <>
+          {lastReviewNote ? (
+            <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-3 text-[12px] leading-relaxed text-blue-900">
+              <p className="font-semibold">
+                {lastReviewNote.status === 'rejected' ? 'Your last top-up transfer could not be verified' : 'Please upload a new receipt'}
+              </p>
+              {lastReviewNote.adminNote ? <p className="mt-0.5">Note from the team: {lastReviewNote.adminNote}</p> : null}
+            </div>
+          ) : null}
+
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:max-w-md" role="radiogroup" aria-label="Payment method">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={method === 'stripe'}
+              disabled={!ONLINE_PAYMENTS_ENABLED || isPending}
+              onClick={() => ONLINE_PAYMENTS_ENABLED && setMethod('stripe')}
+              className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-[12px] font-semibold transition-colors ${
+                !ONLINE_PAYMENTS_ENABLED
+                  ? 'cursor-not-allowed border-[#152d5a]/10 bg-[#f8fafc] text-[#94a3b8]'
+                  : method === 'stripe'
+                  ? 'border-[#1a4fd6] bg-[#f0f6ff] text-[#1a4fd6]'
+                  : 'border-[#152d5a]/15 bg-white text-[#4b6390] hover:bg-[#f8fafc]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[16px]">{ONLINE_PAYMENTS_ENABLED ? 'credit_card' : 'credit_card_off'}</span>
+              {ONLINE_PAYMENTS_ENABLED ? 'Card' : 'Card unavailable'}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={method === 'bank_transfer'}
+              disabled={isPending}
+              onClick={() => setMethod('bank_transfer')}
+              className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-[12px] font-semibold transition-colors ${
+                method === 'bank_transfer'
+                  ? 'border-[#1a4fd6] bg-[#f0f6ff] text-[#1a4fd6]'
+                  : 'border-[#152d5a]/15 bg-white text-[#4b6390] hover:bg-[#f8fafc]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[16px]">account_balance</span>
+              Bank transfer
+            </button>
+          </div>
+
+          {method === 'bank_transfer' ? (
+            <div className="mt-3 space-y-3 rounded-xl border border-[#152d5a]/10 bg-white p-3.5 sm:p-4">
+              <p className="text-[12px] leading-relaxed text-[#4b6390]">
+                1. Transfer <span className="font-semibold text-[#152d5a]">{cost !== null && !belowMinimum ? formatAud(cost) : '—'}</span> to
+                the account below using the reference shown. 2. Upload your receipt. The hours are added once the team
+                verifies the payment.
+              </p>
+              {bankState ? (
+                <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[12px] sm:grid-cols-2">
+                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">Bank</dt><dd className="font-semibold text-[#152d5a]">{bankState.bank.bankName}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">Account name</dt><dd className="font-semibold text-[#152d5a]">{bankState.bank.accountName}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">BSB</dt><dd className="font-mono font-semibold text-[#152d5a]">{bankState.bank.bsb}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">Account no.</dt><dd className="font-mono font-semibold text-[#152d5a]">{bankState.bank.accountNumber}</dd></div>
+                  <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-[#4b6390]">Reference</dt><dd className="font-mono font-bold text-[#152d5a]">{bankState.suggestedReference}</dd></div>
+                </dl>
+              ) : (
+                <p className="text-[12px] text-[#4b6390]">Loading bank details…</p>
+              )}
+              <label className="block">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#1a4fd6]">Bank transfer receipt</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  onChange={(e) => setReceipt(e.target.files?.[0] ?? null)}
+                  disabled={isPending}
+                  className="mt-1.5 block w-full text-[12px] text-[#4b6390] file:mr-3 file:rounded-lg file:border-0 file:bg-[#f0f6ff] file:px-3 file:py-2 file:text-[12px] file:font-semibold file:text-[#1a4fd6]"
+                />
+                <span className="mt-1 block text-[11px] text-[#4b6390]/80">JPEG, PNG, WebP or PDF, up to 5MB.</span>
+              </label>
+            </div>
+          ) : null}
+
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <button
+              type="button"
+              onClick={handleTopup}
+              disabled={!canSubmit}
+              aria-busy={isPending || undefined}
+              className="w-full sm:w-auto rounded-xl bg-[#f59e0b] px-6 py-3 text-[12px] font-bold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#e08c00] disabled:cursor-not-allowed disabled:opacity-60 flex items-center justify-center gap-2 text-center"
+            >
+              <LoadingButtonContent loading={isPending} loadingLabel={method === 'bank_transfer' ? 'Uploading…' : 'Starting…'}>
+                {method === 'bank_transfer'
+                  ? 'Upload receipt & request top-up'
+                  : hours !== null && cost !== null && !belowMinimum
+                  ? `Top up ${hours}h for ${formatAud(cost)}`
+                  : 'Top up'}
+              </LoadingButtonContent>
+            </button>
+            <p className="text-[11px] text-[#4b6390]/80">
+              {method === 'bank_transfer'
+                ? 'Prices include GST. Your package and expiry update when the transfer is approved.'
+                : 'You will be sent to Stripe checkout to complete payment securely. Prices include GST.'}
+            </p>
+          </div>
+        </>
+      )}
 
       {error ? (
         <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-900">

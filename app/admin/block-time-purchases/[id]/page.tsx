@@ -83,7 +83,7 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
       .single(),
     supabase
       .from('block_time_bank_transfer_submissions')
-      .select('id, status, reference, receipt_storage_path, admin_note, submitted_at, reviewed_at, promo_bonus_hours, promo_free_checkout')
+      .select('id, status, reference, receipt_storage_path, admin_note, submitted_at, reviewed_at, promo_bonus_hours, promo_free_checkout, kind, topup_hours, topup_amount')
       .eq('purchase_id', id)
       .order('submitted_at', { ascending: false }),
     supabase
@@ -106,14 +106,22 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
   )
 
   const pkg = one(purchase.package as any) as { name: string; validity_days: number } | null
-  const firstReceipt = submissions[submissions.length - 1] ?? null
+  // Top-up receipts (migration 125) live on the same purchase. The one being
+  // reviewed decides what the banner shows.
+  const focusSubmission = submissions.find((s) => s.status === 'pending_review') ?? submissions[0] ?? null
+  const isTopupReview = focusSubmission?.kind === 'topup'
+  const amountToVerify = isTopupReview ? Number(focusSubmission?.topup_amount ?? 0) : Number(purchase.amount_paid)
+  const purchaseSubmissions = submissions.filter((s) => s.kind !== 'topup')
+  const firstReceipt = purchaseSubmissions[purchaseSubmissions.length - 1] ?? null
   const bonusHours = Number(firstReceipt?.promo_bonus_hours ?? 0)
   const freeCheckout = firstReceipt?.promo_free_checkout === true
   // Show the reference the customer actually used if a receipt exists.
-  const reference = firstReceipt?.reference || blockTimeTransferReference(customer?.full_name, purchase.id, purchase.purchased_at)
+  const reference = isTopupReview
+    ? focusSubmission?.reference || '—'
+    : firstReceipt?.reference || blockTimeTransferReference(customer?.full_name, purchase.id, purchase.purchased_at)
   const hasPendingReview = submissions.some((s) => s.status === 'pending_review')
   const customerName = customer?.full_name || customer?.email || 'Customer'
-  const pst = (purchase.status === 'pending' && hasPendingReview
+  const pst = (hasPendingReview && (purchase.status === 'pending' || isTopupReview)
     ? { label: 'Needs review', cls: 'border-[#f0b429]/60 bg-[#fff7db] text-[#7a4100]' }
     : PURCHASE_STATUS[purchase.status]) ?? { label: purchase.status, cls: 'border-slate-200 bg-slate-50 text-slate-600' }
 
@@ -130,10 +138,12 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
               All block time purchases
             </Link>
             <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-[#0f2747] sm:text-[28px]">
-              Verify bank transfer
+              {isTopupReview ? 'Verify top-up bank transfer' : 'Verify bank transfer'}
             </h1>
             <p className="mt-0.5 text-[14px] text-[#64748b]">
-              Check the payment in the bank account, then approve to activate the package.
+              {isTopupReview
+                ? 'Check the payment in the bank account, then approve to add the hours to the package.'
+                : 'Check the payment in the bank account, then approve to activate the package.'}
             </p>
           </div>
           <span className={`w-fit rounded-full border px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] ${pst.cls}`}>
@@ -147,11 +157,13 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
           <div className="relative flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#fbbf24]">Amount to verify</p>
-              <p className="mt-1 text-4xl font-bold tabular-nums tracking-tight sm:text-5xl">{aud(Number(purchase.amount_paid))}</p>
+              <p className="mt-1 text-4xl font-bold tabular-nums tracking-tight sm:text-5xl">{aud(amountToVerify)}</p>
               <p className="mt-2 text-[14px] text-white/75">
-                {pkg?.name ?? 'Block Time'} · {Number(purchase.hours_purchased)} hours · {aud(Number(purchase.rate_per_hour))}/hr
+                {isTopupReview
+                  ? `${pkg?.name ?? 'Block Time'} top-up · +${Number(focusSubmission?.topup_hours ?? 0)} hours · ${aud(Number(purchase.rate_per_hour))}/hr`
+                  : `${pkg?.name ?? 'Block Time'} · ${Number(purchase.hours_purchased)} hours · ${aud(Number(purchase.rate_per_hour))}/hr`}
               </p>
-              {bonusHours > 0 || freeCheckout ? (
+              {!isTopupReview && (bonusHours > 0 || freeCheckout) ? (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {bonusHours > 0 ? (
                     <span className="rounded-full bg-[#fbbf24]/20 px-3 py-1 text-[11px] font-bold text-[#fde68a]">{formatBonusHours(bonusHours)}</span>
@@ -176,7 +188,7 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
           <div className="order-1 space-y-5 lg:order-2">
             <Card icon="receipt_long" title="Bank transfer receipts">
               <p className="mb-4 text-[13px] leading-relaxed text-[#64748b]">
-                Confirm a transfer of <span className="font-semibold text-[#0f2747]">{aud(Number(purchase.amount_paid))}</span> with reference{' '}
+                Confirm a transfer of <span className="font-semibold text-[#0f2747]">{aud(amountToVerify)}</span> with reference{' '}
                 <span className="font-mono font-semibold text-[#0f2747]">{reference}</span> in the bank account before approving.
               </p>
               {submissions.length === 0 ? (

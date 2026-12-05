@@ -7,7 +7,14 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { sendEmail } from '@/lib/email/send-email'
 import { getOutstandingOverageInvoices, overageGateMessage } from '@/lib/payments/block-time-overage'
 import { canPurchaseBlockTime, getLivePromotion, getPackagePromo } from '@/lib/promotions'
-import { approveBlockTimeBankTransfer, blockTimeTransferReference } from '@/lib/payments/block-time-bank-transfer'
+import {
+  approveBlockTimeBankTransfer,
+  approveBlockTimeTopupBankTransfer,
+  blockTimeTopupTransferReference,
+  blockTimeTransferReference,
+} from '@/lib/payments/block-time-bank-transfer'
+import { validateBlockTimeTopupHours } from '@/lib/payments/block-time-topup'
+import { PAYMENT_CONFIG } from '@/lib/payments/config'
 import {
   adminBlockTimeBankTransferUploadedEmail,
   blockTimeBankTransferReceivedEmail,
@@ -132,12 +139,20 @@ export async function createBlockTimeBankTransferPurchase(packageId: string) {
 
     const dropIds = pending.filter((p) => p.id !== reuseId && !hasReceipt.has(p.id)).map((p) => p.id)
     if (dropIds.length > 0) {
-      await supabase.from('pilot_block_time_purchases').delete().in('id', dropIds).eq('status', 'pending')
+      // Service role: customers have no write access to this table (migration 125).
+      await createAdminClient()
+        .from('pilot_block_time_purchases')
+        .delete()
+        .in('id', dropIds)
+        .eq('user_id', user.id)
+        .eq('status', 'pending')
     }
   }
 
   if (!reuseId) {
-    const { data: purchase, error: purchaseErr } = await supabase
+    // Service role: customers have no write access to this table (migration 125).
+    // Every value below comes from the server-side package row, never the client.
+    const { data: purchase, error: purchaseErr } = await createAdminClient()
       .from('pilot_block_time_purchases')
       .insert({
         user_id: user.id,
@@ -319,8 +334,234 @@ export async function submitBlockTimeBankTransferProof(purchaseId: string, formD
 export async function adminApproveBlockTimeBankTransfer(submissionId: string) {
   const { adminId } = await requireAdmin()
   const admin = createAdminClient()
-  const result = await approveBlockTimeBankTransfer(admin, submissionId, adminId)
+  const { data: sub } = await admin
+    .from('block_time_bank_transfer_submissions')
+    .select('kind')
+    .eq('id', submissionId)
+    .maybeSingle()
+  const result = sub?.kind === 'topup'
+    ? await approveBlockTimeTopupBankTransfer(admin, submissionId, adminId)
+    : await approveBlockTimeBankTransfer(admin, submissionId, adminId)
   revalidateBlockTimePages(result.purchaseId)
+  revalidatePath(`/admin/users/${result.userId}`)
+  return { success: true }
+}
+
+// ─── Customer: top up an active package by bank transfer ─────────────────────
+
+type TopupEligibility = {
+  purchase: {
+    id: string
+    user_id: string
+    hours_purchased: number
+    hours_remaining: number
+    rate_per_hour: number
+    status: string
+    expires_at: string
+    package: { name: string; validity_days: number } | null
+  }
+  hours: number
+  amount: number
+}
+
+async function checkTopupEligibility(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  purchaseId: string,
+  hoursRequested: number,
+): Promise<TopupEligibility> {
+  const outstandingOverage = await getOutstandingOverageInvoices(supabase, userId)
+  if (outstandingOverage.length > 0) throw new Error(overageGateMessage(outstandingOverage))
+
+  const { data: profile } = await supabase.from('profiles').select('account_status').eq('id', userId).single()
+  if (profile?.account_status && profile.account_status !== 'active') {
+    throw new Error('Your account cannot purchase block time right now. Please contact OZ Rent A Plane.')
+  }
+
+  const { data: row } = await supabase
+    .from('pilot_block_time_purchases')
+    .select('id, user_id, hours_purchased, hours_remaining, rate_per_hour, status, expires_at, package:block_time_packages ( name, validity_days )')
+    .eq('id', purchaseId)
+    .eq('user_id', userId)
+    .in('status', ['active', 'exhausted'])
+    .maybeSingle()
+  if (!row) throw new Error('No eligible block time package found to top up.')
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    throw new Error('This package has expired and can no longer be topped up.')
+  }
+
+  const validation = validateBlockTimeTopupHours(Number(hoursRequested), Number(row.hours_purchased))
+  if (!validation.ok) throw new Error(validation.reason)
+
+  const ratePerHour = Number(row.rate_per_hour)
+  return {
+    purchase: { ...row, package: one(row.package as any) } as TopupEligibility['purchase'],
+    hours: validation.hours,
+    amount: Math.round(validation.hours * ratePerHour * 100) / 100,
+  }
+}
+
+/**
+ * Bank details, reference and the latest top-up receipt for a package — what
+ * the top-up card needs to show the bank transfer option.
+ */
+export async function getBlockTimeTopupBankTransferState(purchaseId: string) {
+  const { supabase, user } = await requireUser()
+
+  const { data: purchase } = await supabase
+    .from('pilot_block_time_purchases')
+    .select('id')
+    .eq('id', purchaseId)
+    .eq('user_id', user.id)
+    .maybeSingle()
+  if (!purchase) throw new Error('Purchase not found.')
+
+  const admin = createAdminClient()
+  const [{ data: latest }, { data: nameRow }] = await Promise.all([
+    admin
+      .from('block_time_bank_transfer_submissions')
+      .select('id, status, reference, topup_hours, topup_amount, admin_note, submitted_at')
+      .eq('purchase_id', purchaseId)
+      .eq('kind', 'topup')
+      .order('submitted_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    admin.from('profiles').select('full_name').eq('id', user.id).single(),
+  ])
+
+  return {
+    bank: {
+      bankName: PAYMENT_CONFIG.BANK_NAME,
+      accountName: PAYMENT_CONFIG.BANK_ACCOUNT_NAME,
+      bsb: PAYMENT_CONFIG.BANK_BSB,
+      accountNumber: PAYMENT_CONFIG.BANK_ACCOUNT_NUMBER,
+    },
+    suggestedReference: blockTimeTopupTransferReference(nameRow?.full_name),
+    latest: latest
+      ? {
+          status: latest.status as string,
+          reference: latest.reference as string | null,
+          hours: Number(latest.topup_hours ?? 0),
+          amount: Number(latest.topup_amount ?? 0),
+          adminNote: latest.admin_note as string | null,
+          submittedAt: latest.submitted_at as string,
+        }
+      : null,
+  }
+}
+
+/** Customer uploads the receipt for a top-up they paid by bank transfer. */
+export async function submitBlockTimeTopupBankTransfer(
+  purchaseId: string,
+  hoursRequested: number,
+  reference: string,
+  formData: FormData,
+) {
+  const { supabase, user } = await requireUser()
+
+  const file = formData.get('receipt')
+  if (!(file instanceof File) || file.size === 0) throw new Error('Please choose a receipt file to upload.')
+  if (!VALID_RECEIPT_TYPES.includes(file.type)) {
+    throw new Error('Invalid file type. Please upload a JPEG, PNG, WebP, or PDF.')
+  }
+  if (file.size > MAX_RECEIPT_BYTES) throw new Error('File is too large. Maximum size is 5MB.')
+
+  const { purchase, hours, amount } = await checkTopupEligibility(supabase, user.id, purchaseId, hoursRequested)
+
+  const admin = createAdminClient()
+  const { data: pending } = await admin
+    .from('block_time_bank_transfer_submissions')
+    .select('id')
+    .eq('purchase_id', purchaseId)
+    .eq('status', 'pending_review')
+    .limit(1)
+    .maybeSingle()
+  if (pending) throw new Error('A top-up receipt for this package is already awaiting review.')
+
+  const cleanReference =
+    (reference ?? '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 30) ||
+    blockTimeTopupTransferReference(null)
+
+  const ext = (file.name.split('.').pop() || 'bin').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'bin'
+  const filePath = `${user.id}/block-time-topup-${purchaseId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+
+  const { error: uploadError } = await supabase.storage
+    .from('bank_transfer_receipts')
+    .upload(filePath, file, { upsert: false })
+  if (uploadError) {
+    console.error('[submitBlockTimeTopupBankTransfer] upload failed', uploadError)
+    throw new Error('Failed to upload receipt. Please try again.')
+  }
+
+  const { error: insertError } = await admin.from('block_time_bank_transfer_submissions').insert({
+    purchase_id: purchaseId,
+    customer_id: user.id,
+    kind: 'topup',
+    topup_hours: hours,
+    topup_amount: amount,
+    reference: cleanReference,
+    receipt_storage_path: filePath,
+    status: 'pending_review',
+  })
+
+  if (insertError) {
+    console.error('[submitBlockTimeTopupBankTransfer] insert failed', insertError)
+    await supabase.storage.from('bank_transfer_receipts').remove([filePath])
+    throw new Error(
+      insertError.code === '23505'
+        ? 'A top-up receipt for this package is already awaiting review.'
+        : 'Failed to submit your receipt. Please try again.',
+    )
+  }
+
+  try {
+    const { data: profile } = await admin.from('profiles').select('full_name, email').eq('id', user.id).single()
+    const details = {
+      packageName: `${purchase.package?.name ?? 'Block Time'} top-up`,
+      packageHours: hours,
+      amount: aud(amount),
+      transferReference: cleanReference,
+      purchaseId,
+    }
+    if (profile?.email) {
+      const t = blockTimeBankTransferReceivedEmail(details)
+      await sendEmail({
+        to: profile.email,
+        subject: t.subject,
+        html: t.html,
+        eventType: 'block_time_topup_bank_transfer_received',
+        entityType: 'block_time_purchase',
+        entityId: purchaseId,
+      }).catch((e) => console.error('[submitBlockTimeTopupBankTransfer] customer email failed:', e))
+    }
+    if (ADMIN_EMAIL) {
+      const t = adminBlockTimeBankTransferUploadedEmail({
+        ...details,
+        customerName: profile?.full_name?.trim() || 'Pilot',
+        customerEmail: profile?.email ?? '—',
+        bonusHours: 0,
+        freeCheckout: false,
+        isResubmission: false,
+      })
+      await sendEmail({
+        to: ADMIN_EMAIL,
+        subject: t.subject,
+        html: t.html,
+        eventType: 'admin_block_time_topup_bank_transfer_uploaded',
+        entityType: 'block_time_purchase',
+        entityId: purchaseId,
+        metadata: { amount: details.amount, reference: cleanReference, hours },
+      }).catch((e) => console.error('[submitBlockTimeTopupBankTransfer] admin email failed:', e))
+    }
+  } catch (emailErr) {
+    console.error('[submitBlockTimeTopupBankTransfer] notification failed (non-fatal):', emailErr)
+  }
+
+  revalidateBlockTimePages(purchaseId)
+  void emitPaymentUpdated({ userId: user.id })
+  void emitBlockTimeUpdated(user.id)
+  void emitOpsChanged()
+
   return { success: true }
 }
 
@@ -346,10 +587,11 @@ async function reviewWithoutApproval(
     })
     .eq('id', submissionId)
     .eq('status', 'pending_review')
-    .select('id, purchase_id, customer_id, reference')
+    .select('id, purchase_id, customer_id, reference, kind, topup_hours, topup_amount')
     .maybeSingle()
 
   if (error) throw new Error(error.message || 'Failed to update the submission.')
+  const isTopup = sub?.kind === 'topup'
   if (!sub) throw new Error('This receipt is no longer pending review.')
 
   try {
@@ -362,10 +604,11 @@ async function reviewWithoutApproval(
       admin.from('profiles').select('email, full_name').eq('id', sub.customer_id).single(),
     ])
 
+    const baseName = one(purchase?.package as any)?.name ?? 'Block Time'
     const details = {
-      packageName: one(purchase?.package as any)?.name ?? 'Block Time',
-      packageHours: Number(purchase?.hours_purchased ?? 0),
-      amount: aud(Number(purchase?.amount_paid ?? 0)),
+      packageName: isTopup ? `${baseName} top-up` : baseName,
+      packageHours: isTopup ? Number(sub.topup_hours ?? 0) : Number(purchase?.hours_purchased ?? 0),
+      amount: aud(isTopup ? Number(sub.topup_amount ?? 0) : Number(purchase?.amount_paid ?? 0)),
       transferReference: sub.reference ?? blockTimeTransferReference(profile?.full_name, sub.purchase_id, purchase?.purchased_at),
       purchaseId: sub.purchase_id as string,
       note: cleanNote,

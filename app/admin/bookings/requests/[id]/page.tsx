@@ -684,6 +684,8 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
         advance_applied_cents,
         total_paid_cents,
         status,
+        block_time_hours_deducted,
+        block_time_hours_after,
         vdo_reading,
         vdo_start_reading,
         vdo_end_reading,
@@ -729,6 +731,31 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
         .eq('user_id', booking.booking_owner_user_id)
         .eq('status', 'available')
     : { count: 0 }
+  // Block time package the checkout flight time can be deducted from
+  // (same package order as the drawdown RPC).
+  const { data: checkoutBlockTimeRow } = isOutcomePending
+    ? await supabase
+        .from('pilot_block_time_purchases')
+        .select('hours_remaining, rate_per_hour, expires_at, package:block_time_packages(name)')
+        .eq('user_id', booking.booking_owner_user_id)
+        .eq('status', 'active')
+        .gt('expires_at', new Date().toISOString())
+        .gt('hours_remaining', 0)
+        .order('queue_position', { ascending: true, nullsFirst: false })
+        .order('activated_at', { ascending: true })
+        .limit(1)
+        .maybeSingle()
+    : { data: null }
+  const checkoutBlockTime = checkoutBlockTimeRow
+    ? {
+        hoursRemaining: Number(checkoutBlockTimeRow.hours_remaining),
+        packageName:
+          (Array.isArray(checkoutBlockTimeRow.package)
+            ? (checkoutBlockTimeRow.package[0] as { name?: string } | undefined)?.name
+            : (checkoutBlockTimeRow.package as { name?: string } | null)?.name) ?? 'Block Time',
+        expiresAt: checkoutBlockTimeRow.expires_at as string,
+      }
+    : null
   const activeBlockTime = (activeBlockTimeRow as { hours_remaining: number; rate_per_hour: number; expires_at: string } | null)
     ? {
         hoursRemaining: Number((activeBlockTimeRow as { hours_remaining: number }).hours_remaining),
@@ -1078,7 +1105,11 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
             ? `$${(checkoutInvoice.checkout_rate_cents_per_hour / 100).toFixed(2)}/hr`
             : '—',
           vdoDurationLabel: checkoutInvoice.checkout_duration_hours
-            ? `${checkoutInvoice.checkout_duration_hours} hrs`
+            ? `${checkoutInvoice.checkout_duration_hours} hrs${
+                checkoutInvoice.block_time_hours_deducted != null && Number(checkoutInvoice.block_time_hours_deducted) > 0
+                  ? ` (${Number(checkoutInvoice.block_time_hours_deducted).toFixed(1)} hrs from block time, ${Number(checkoutInvoice.block_time_hours_after ?? 0).toFixed(1)} hrs left)`
+                  : ''
+              }`
             : 'Not recorded',
           totalChargedLabel: checkoutInvoice.checkout_final_amount_cents
             ? `$${(checkoutInvoice.checkout_final_amount_cents / 100).toFixed(2)}`
@@ -2023,6 +2054,7 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
                 scheduledStart={booking.scheduled_start}
                 noShowLocked={customer?.account_status === 'blocked' && customer?.account_lock_reason === 'checkout_no_show'}
                 hasFreeCheckoutCredit={(freeCheckoutCreditCount ?? 0) > 0}
+                blockTimePackage={checkoutBlockTime}
               />
             </div>
           )}
@@ -2262,7 +2294,27 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
         )}
 
         {/* ── Full-width Flight Billing (standard post-flight review) ─────────── */}
-        {isStandardBillingPending && flightRecordRow && (
+        {/* Customer already submitted + billed this flight through the post-flight form
+            (booking_invoices exists, block time already deducted): approve it on the
+            post-flight review page — billing it here again would double-deduct. */}
+        {isStandardBillingPending && flightRecordRow && standardBookingInvoiceRow && (
+          <div className="mt-4 rounded-2xl border border-sky-200 bg-sky-50 p-4 sm:p-5">
+            <p className="text-sm font-semibold text-[#152d5a]">Customer has submitted and billed this flight</p>
+            <p className="mt-1 text-sm leading-relaxed text-[#4b6390]">
+              The invoice was created when the customer submitted the flight record, and any block time hours were
+              already deducted. Review the readings and payment, then approve it on the post-flight review page.
+            </p>
+            <a
+              href={`/admin/bookings/post-flight/${booking.id}`}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[#152d5a] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#102243]"
+            >
+              Open post-flight review
+              <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+            </a>
+          </div>
+        )}
+
+        {isStandardBillingPending && flightRecordRow && !standardBookingInvoiceRow && (
           <AdminFlightReadingsDisclosureSection>
           <div id="submitted-flight-record" className="mt-4">
             <AdminStandardBillingPanel

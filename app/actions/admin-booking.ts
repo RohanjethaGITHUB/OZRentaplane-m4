@@ -465,35 +465,34 @@ export async function approvePostFlightReview(
 
   if (isBlockTimeBooking) {
     const hoursFlown = billedHours ?? 0
-    initialAvailableHours = blockInfo
-      ? (Number(blockInfo.hours_before) > 0
-          ? Number(blockInfo.hours_before)
-          : (Number(blockInfo.hours_deducted || 0) + Number(blockInfo.hours_remaining || 0)))
-      : 0
-
-    if (initialAvailableHours <= 0 && blockInfo?.package_id) {
-      const { data: pRow } = await supabase
-        .from('pilot_block_time_purchases')
-        .select('hours_remaining, hours_purchased, rate_per_hour')
-        .eq('id', blockInfo.package_id)
-        .maybeSingle()
-      if (pRow) {
-        const { data: uRow } = await supabase
+    // Available hours come from the package's CURRENT balance plus what this
+    // booking already took — never from the "hours before" snapshot saved at
+    // submission, which is stale if the pilot topped up or flew since.
+    initialAvailableHours = 0
+    if (blockInfo?.package_id) {
+      const [{ data: pRow }, { data: priorUsage }] = await Promise.all([
+        adminSupabase
+          .from('pilot_block_time_purchases')
+          .select('hours_remaining, rate_per_hour')
+          .eq('id', blockInfo.package_id)
+          .maybeSingle(),
+        adminSupabase
           .from('pilot_block_time_usage')
           .select('hours_deducted')
           .eq('booking_id', flightRecord.booking_id)
-          .maybeSingle()
-        const prevDeducted = Number(uRow?.hours_deducted || blockInfo.hours_deducted || 0)
-        initialAvailableHours = Math.max(0, Number(pRow.hours_remaining || 0) + prevDeducted)
-        if (!packageRate && pRow.rate_per_hour) {
-          packageRate = Number(pRow.rate_per_hour)
-        }
+          .eq('purchase_id', blockInfo.package_id)
+          .is('invoice_id', null),
+      ])
+      const prevDeducted = (priorUsage ?? []).reduce((sum, row) => sum + Number(row.hours_deducted || 0), 0)
+      initialAvailableHours = Math.max(0, Math.round((Number(pRow?.hours_remaining || 0) + prevDeducted) * 100) / 100)
+      if (!packageRate && pRow?.rate_per_hour) {
+        packageRate = Number(pRow.rate_per_hour)
       }
     }
 
-    newHoursDeducted = Math.min(hoursFlown, initialAvailableHours)
-    newHoursRemaining = Math.max(0, Math.round((initialAvailableHours - newHoursDeducted) * 10) / 10)
-    newOverageHours = Math.max(0, Math.round((hoursFlown - initialAvailableHours) * 10) / 10)
+    newHoursDeducted = Math.round(Math.min(hoursFlown, initialAvailableHours) * 100) / 100
+    newHoursRemaining = Math.max(0, Math.round((initialAvailableHours - newHoursDeducted) * 100) / 100)
+    newOverageHours = Math.max(0, Math.round((hoursFlown - newHoursDeducted) * 100) / 100)
     newOverageCents = Math.round(newOverageHours * effectiveRate * 100)
     flightBaseCents = newOverageCents
 
@@ -508,6 +507,33 @@ export async function approvePostFlightReview(
   // 1. Approve flight record
   const newFlightStatus = (input.with_correction || input.allow_override) ? 'approved_with_correction' : 'approved'
 
+  // Block time first: if the hours cannot be deducted, stop before anything
+  // is marked approved/paid. Idempotent per booking (migration 125): the
+  // booking's earlier deduction is given back, then the approved hours are
+  // deducted under a row lock.
+  if (isBlockTimeBooking && blockInfo?.package_id) {
+    const { data: deductionRows, error: deductionErr } = await adminSupabase.rpc('set_booking_block_time_deduction', {
+      p_booking_id: flightRecord.booking_id,
+      p_purchase_id: blockInfo.package_id,
+      p_hours: newHoursDeducted,
+      p_overage_hours: newOverageHours,
+      p_overage_amount: newOverageCents / 100,
+    })
+    if (deductionErr) {
+      console.error('[approvePostFlightReview] block time deduction failed:', deductionErr)
+      throw new Error(`Block time hours could not be updated: ${deductionErr.message.replace(/^BLOCK_TIME:\s*/, '')}`)
+    }
+    const deduction = (Array.isArray(deductionRows) ? deductionRows[0] : deductionRows) as
+      { out_hours_after: number | null } | null
+    if (deduction?.out_hours_after != null) {
+      newHoursRemaining = Number(deduction.out_hours_after)
+    }
+    const blockTimeUserId = bookingInvoice?.customer_id
+    if (blockTimeUserId) void emitBlockTimeUpdated(blockTimeUserId)
+  }
+
+  // flightRecord.id, not input.flight_record_id: the record may have been
+  // looked up by booking id above.
   const { error: frUpdateError } = await supabase
     .from('flight_records')
     .update({
@@ -517,60 +543,11 @@ export async function approvePostFlightReview(
       admin_notes:         input.admin_notes         ?? null,
       correction_reason:   input.correction_reason   ?? null,
     })
-    .eq('id', input.flight_record_id)
+    .eq('id', flightRecord.id)
 
   if (frUpdateError) {
     console.error('[approvePostFlightReview] Flight record update failed:', frUpdateError)
     throw new Error('Failed to approve flight record.')
-  }
-
-  // If block time booking, sync updated hours with pilot_block_time_purchases and pilot_block_time_usage
-  if (isBlockTimeBooking && blockInfo?.package_id) {
-    await supabase
-      .from('pilot_block_time_purchases')
-      .update({
-        hours_remaining: newHoursRemaining,
-        status: newHoursRemaining <= 0 ? 'exhausted' : 'active',
-        updated_at: now,
-      })
-      .eq('id', blockInfo.package_id)
-
-    const { data: existingUsage } = await supabase
-      .from('pilot_block_time_usage')
-      .select('id')
-      .eq('booking_id', flightRecord.booking_id)
-      .maybeSingle()
-
-    const targetUserId = bookingInvoice?.customer_id || (flightRecord as any).user_id
-    if (targetUserId) {
-      if (existingUsage) {
-        await supabase
-          .from('pilot_block_time_usage')
-          .update({
-            hours_deducted: newHoursDeducted,
-            overflow_hours: newOverageHours,
-            overflow_amount: Math.round(newOverageCents / 100),
-            hours_after: newHoursRemaining,
-          })
-          .eq('id', existingUsage.id)
-      } else {
-        await supabase
-          .from('pilot_block_time_usage')
-          .insert({
-            purchase_id: blockInfo.package_id,
-            user_id: targetUserId,
-            booking_id: flightRecord.booking_id,
-            invoice_id: null,
-            hours_deducted: newHoursDeducted,
-            overflow_hours: newOverageHours,
-            overflow_amount: Math.round(newOverageCents / 100),
-            hours_before: initialAvailableHours,
-            hours_after: newHoursRemaining,
-          })
-      }
-
-      void emitBlockTimeUpdated(targetUserId)
-    }
   }
 
   // 2. Update booking & apply credit atomically / mark completed
@@ -766,9 +743,9 @@ export async function approvePostFlightReview(
   const baseEntry = {
     aircraft_id:         flightRecord.aircraft_id,
     source_type:         'customer_booking',
-    source_record_id:    input.flight_record_id,
+    source_record_id:    flightRecord.id,
     booking_id:          flightRecord.booking_id,
-    flight_record_id:    input.flight_record_id,
+    flight_record_id:    flightRecord.id,
     is_official:         true,
     is_correction:       input.with_correction ?? false,
     correction_reason:   input.correction_reason ?? null,
@@ -848,7 +825,7 @@ export async function approvePostFlightReview(
       booking_id:          flightRecord.booking_id,
       aircraft_id:         flightRecord.aircraft_id,
       related_record_type: 'flight_record',
-      related_record_id:   input.flight_record_id,
+      related_record_id:   flightRecord.id,
       actor_user_id:       adminId,
       actor_role:          'admin',
       event_type:          'post_flight_approved',
@@ -1998,6 +1975,11 @@ export async function markCheckoutOutcome(input: {
   // Promotion free checkout: true = aircraft hire free but landing fees still
   // charged (invoice reduced to the landing subtotal). false/omitted = all free.
   promoChargeLandingFees?: boolean
+  // Take the checkout VDO hours out of the pilot's active block time package
+  // (migration 124). The invoice then charges landing fees only, plus any
+  // hours the package could not cover at checkoutRatePerHour. Not allowed with
+  // paymentWaived; replaces the promotion free checkout for this booking.
+  deductBlockTime?: boolean
   // Mark-paid path: settle the checkout invoice in the same action so the
   // outcome and the settlement cannot be split by a client-side failure.
   manualPayment?: {
@@ -2023,7 +2005,11 @@ export async function markCheckoutOutcome(input: {
     if (input.outcome === 'cleared_to_fly') {
       throw new Error('VALIDATION: Payment cannot be waived for the cleared_to_fly outcome.')
     }
+    if (input.deductBlockTime) {
+      throw new Error('VALIDATION: Block time hours cannot be deducted when payment is waived.')
+    }
   }
+  const deductBlockTime = input.deductBlockTime === true
 
   // ── Hourly rate validation — always required (waiver path also stores the rate for audit) ──
   const ratePerHour = input.checkoutRatePerHour ?? 290
@@ -2120,6 +2106,8 @@ export async function markCheckoutOutcome(input: {
     p_payment_waived:               input.paymentWaived ?? false,
     p_waiver_reason:                input.paymentWaived ? (input.waiverReason?.trim() || 'Payment waived by administrator') : null,
     p_checkout_rate_cents_per_hour: checkoutRateCents,
+    // Only sent when used, so the normal path also works before migration 124.
+    ...(deductBlockTime ? { p_deduct_block_time: true } : {}),
   }
 
   console.log('[markCheckoutOutcome] calling RPC complete_checkout_outcome_atomic', rpcPayload)
@@ -2151,13 +2139,30 @@ export async function markCheckoutOutcome(input: {
   let finalBookingStatus   = rpcRows[0].out_final_booking_status   as string
   let finalClearanceStatus = rpcRows[0].out_pilot_clearance_status as string
 
+  // Block time deduction result (written by the RPC on the checkout invoice).
+  let blockTimeDeduction: { deducted: number; after: number } | null = null
+  if (deductBlockTime && rpcRows[0].out_invoice_id) {
+    const { data: deductionRow } = await supabase
+      .from('checkout_invoices')
+      .select('block_time_hours_deducted, block_time_hours_after')
+      .eq('id', rpcRows[0].out_invoice_id)
+      .maybeSingle()
+    if (deductionRow?.block_time_hours_deducted != null) {
+      blockTimeDeduction = {
+        deducted: Number(deductionRow.block_time_hours_deducted),
+        after: Number(deductionRow.block_time_hours_after ?? 0),
+      }
+    }
+  }
+
   // ── Promotion free checkout credit ─────────────────────────────────────────
   // Covers the invoice at $0 (restoring any account credit it consumed),
   // completes the booking and promotes clearance — in one DB transaction.
   let coveredByPromotion = false
   // Landing fees still owed after the free checkout (charge-landing-fees option).
   let promoAmountDueCents = 0
-  if (!input.paymentWaived && !input.skipPromoCredit) {
+  // A checkout paid from block time hours keeps the free checkout credit for later.
+  if (!input.paymentWaived && !input.skipPromoCredit && !deductBlockTime) {
     // p_charge_landing_fees is only sent when used, so the "all free" path also
     // works before migration 121 is applied.
     const { data: creditRows, error: creditErr } = await createAdminClient().rpc(
@@ -2192,10 +2197,15 @@ export async function markCheckoutOutcome(input: {
   const isSettledByCredit    = finalBookingStatus === 'completed' && !input.paymentWaived
 
   // ── Status history ─────────────────────────────────────────────────────────
+  const blockTimeSummary = blockTimeDeduction
+    ? `${blockTimeDeduction.deducted.toFixed(1)}h deducted from block time package, ${blockTimeDeduction.after.toFixed(1)}h remaining.`
+    : null
   const historyNote = input.paymentWaived
     ? `Checkout outcome: ${input.outcome}. Payment waived. Reason: ${input.waiverReason ?? ''}`.trim()
     : coveredByPromotion
     ? `Checkout outcome: ${input.outcome}. Covered by Black Friday free checkout credit${input.promoChargeLandingFees ? ' (landing fees charged)' : ''}. ${input.adminNote ?? ''}`.trim()
+    : blockTimeSummary
+    ? `Checkout outcome: ${input.outcome}. ${blockTimeSummary} ${input.adminNote ?? ''}`.trim()
     : `Checkout outcome: ${input.outcome}. ${input.adminNote ?? ''}`.trim()
 
   await supabase.from('booking_status_history').insert({
@@ -2231,6 +2241,8 @@ export async function markCheckoutOutcome(input: {
           vdo_reading:            vdoReading ?? null,
           landing_charges:        landingChargesJson,
           payment_waived:         false,
+          block_time_hours_deducted: blockTimeDeduction?.deducted ?? null,
+          block_time_hours_after:    blockTimeDeduction?.after ?? null,
         },
   })
 
@@ -2341,6 +2353,11 @@ export async function markCheckoutOutcome(input: {
     }
   }
 
+  if (blockTimeSummary) {
+    // The payment wording above refers to the landing fees only now.
+    notifBody = `Your checkout flight time was paid from your block time package: ${blockTimeSummary} ${notifBody}`
+  }
+
   await supabase.from('verification_events').insert({
     user_id:       booking.booking_owner_user_id,
     actor_user_id: adminId,
@@ -2365,9 +2382,10 @@ export async function markCheckoutOutcome(input: {
       booking.aircraft_id
         ? supabase.from('aircraft').select('registration, model, aircraft_type').eq('id', booking.aircraft_id).maybeSingle()
         : Promise.resolve({ data: null }),
+      // Checkout invoices live in checkout_invoices (the `invoices` table is block time only).
       rpcRows?.[0]?.out_invoice_id
-        ? supabase.from('invoices').select('invoice_number, total').eq('id', rpcRows[0].out_invoice_id).maybeSingle()
-        : supabase.from('invoices').select('invoice_number, total').eq('booking_id', input.bookingId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+        ? supabase.from('checkout_invoices').select('invoice_number, stripe_amount_due_cents').eq('id', rpcRows[0].out_invoice_id).maybeSingle()
+        : supabase.from('checkout_invoices').select('invoice_number, stripe_amount_due_cents').eq('booking_id', input.bookingId).eq('invoice_type', 'checkout').maybeSingle(),
     ])
 
     const rawType = aircraftRecord?.aircraft_type || aircraftRecord?.model || 'Cessna 172N'
@@ -2378,7 +2396,7 @@ export async function markCheckoutOutcome(input: {
 
     const amountDueCents = coveredByPromotion
       ? promoAmountDueCents
-      : rpcRows?.[0]?.out_amount_due_now_cents ?? (invoiceRecord?.total ? Math.round(invoiceRecord.total * 100) : 0)
+      : rpcRows?.[0]?.out_amount_due_now_cents ?? Number(invoiceRecord?.stripe_amount_due_cents ?? 0)
     const amountFormatted = `$${(amountDueCents / 100).toFixed(2)} AUD`
     const flightDateFormatted = booking.scheduled_start
       ? new Date(booking.scheduled_start).toLocaleDateString('en-AU', { timeZone: 'Australia/Sydney', dateStyle: 'full' })
@@ -2392,6 +2410,7 @@ export async function markCheckoutOutcome(input: {
       aircraft: aircraftLabel,
       amountDue: amountFormatted,
       invoiceNumber: invoiceRecord?.invoice_number || null,
+      blockTimeDeduction,
     })
 
     if (input.outcome === 'cleared_to_fly' && finalBookingStatus === 'completed') {
@@ -2516,6 +2535,13 @@ export async function markCheckoutOutcome(input: {
   revalidatePath('/dashboard/billing')
   revalidatePath('/dashboard/bookings')
   revalidatePath(`/dashboard/bookings/${input.bookingId}`)
+
+  if (blockTimeDeduction) {
+    revalidatePath('/dashboard/purchases')
+    revalidatePath('/dashboard/pricing')
+    revalidatePath(`/admin/users/${booking.booking_owner_user_id}`)
+    void emitBlockTimeUpdated(booking.booking_owner_user_id)
+  }
 
   void emitBookingChanged({ bookingId: input.bookingId, userId: booking.booking_owner_user_id })
   void emitClearanceUpdated(booking.booking_owner_user_id)
@@ -4190,6 +4216,31 @@ export async function finaliseStandardBookingInvoice(input: {
     throw new Error(`VALIDATION: Can only finalise billing from pending_post_flight_review. Current: '${booking.status}'.`)
   }
 
+  // A flight the customer submitted through the post-flight form is already
+  // invoiced (booking_invoices) and its block time hours already deducted.
+  // Billing it again here would deduct the hours a second time — it must be
+  // approved from the Post-flight review page instead. Also stops a retry
+  // after a partially-failed finalisation from drawing hours down twice.
+  {
+    const guardDb = createAdminClient()
+    const [{ data: existingBookingInvoice }, { data: existingUsage }, { data: existingBtInvoice }] = await Promise.all([
+      guardDb.from('booking_invoices').select('id').eq('booking_id', input.bookingId).limit(1).maybeSingle(),
+      guardDb.from('pilot_block_time_usage').select('id').eq('booking_id', input.bookingId).limit(1).maybeSingle(),
+      guardDb.from('invoices').select('id').eq('booking_id', input.bookingId).eq('type', 'flight').limit(1).maybeSingle(),
+    ])
+    if (existingBookingInvoice || existingUsage) {
+      throw new Error(
+        'VALIDATION: This flight was already submitted and billed by the customer (block time hours already deducted). ' +
+        'Approve it from the Post-flight review page instead.',
+      )
+    }
+    if (existingBtInvoice) {
+      throw new Error(
+        'VALIDATION: Block time invoices already exist for this booking, so it has already been billed. Refresh the page.',
+      )
+    }
+  }
+
   const scheduledStart = new Date(booking.scheduled_start)
   const scheduledEnd = new Date(booking.scheduled_end)
   const bookingSlotHours = (scheduledEnd.getTime() - scheduledStart.getTime()) / (1000 * 60 * 60)
@@ -5399,7 +5450,27 @@ export async function adminSubmitFlightRecord(input: {
       minimumVdoDecision: input.minimumVdoDecision,
     })
   } catch (finaliseErr) {
-    console.error('[adminSubmitFlightRecord] finaliseStandardBookingInvoice failed, rolling back created record:', finaliseErr)
+    // Only roll back when no billing was written. If the drawdown / invoice
+    // already happened (e.g. the landing-fee settlement step failed at the
+    // end), rolling the booking back would leave the hours deducted on a
+    // booking that looks unflown — and a retry would deduct them again.
+    const rollbackDb = createAdminClient()
+    const [{ data: currentBooking }, { data: usageRow }, { data: btInvoice }, { data: bookingInvoice }] = await Promise.all([
+      rollbackDb.from('bookings').select('status').eq('id', input.bookingId).maybeSingle(),
+      rollbackDb.from('pilot_block_time_usage').select('id').eq('booking_id', input.bookingId).limit(1).maybeSingle(),
+      rollbackDb.from('invoices').select('id').eq('booking_id', input.bookingId).eq('type', 'flight').limit(1).maybeSingle(),
+      rollbackDb.from('booking_invoices').select('id').eq('booking_id', input.bookingId).limit(1).maybeSingle(),
+    ])
+    const billingWritten =
+      Boolean(usageRow || btInvoice || bookingInvoice) ||
+      (currentBooking?.status != null && currentBooking.status !== 'pending_post_flight_review')
+
+    if (billingWritten) {
+      console.error('[adminSubmitFlightRecord] finalisation reported an error after billing was written — not rolling back:', finaliseErr)
+      throw finaliseErr
+    }
+
+    console.error('[adminSubmitFlightRecord] finaliseStandardBookingInvoice failed before billing, rolling back created record:', finaliseErr)
     await supabase
       .from('flight_records')
       .delete()

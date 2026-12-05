@@ -235,7 +235,7 @@ export default function PromotionSettingsForm({
               checked={allowUncleared}
               onChange={setAllowUncleared}
               label="Let new pilots buy before their checkout"
-              description="During the sale, pilots who are not yet cleared can buy a package and use the included free checkout. Outside the sale, the normal rule applies."
+              description="No longer needed: pilots who are not yet cleared can now buy block time at any time, with or without a sale. This switch is kept for the record only and does not restrict purchases."
             />
           </Section>
 

@@ -101,8 +101,14 @@ export function getPackagePromo(promotion: LivePromotion | null, packageId: stri
 
 /**
  * Block time purchase eligibility.
- * Cleared pilots can always buy. During a live promotion that allows it,
- * uncleared pilots can buy too. Blocked or archived accounts never can.
+ * Any pilot with an active account can buy, whether or not their checkout is
+ * cleared yet (the hours can be used for the checkout flight itself, and for
+ * aircraft bookings once cleared). Blocked or archived accounts never can.
+ *
+ * Booking an aircraft still requires cleared_to_fly — buying hours does not
+ * clear the pilot. `pilotClearanceStatus` and `promotion` are kept in the
+ * signature so callers don't change; the promotion's allow_uncleared_purchase
+ * switch no longer restricts purchases.
  */
 export function canPurchaseBlockTime(input: {
   accountStatus: string | null | undefined
@@ -110,8 +116,7 @@ export function canPurchaseBlockTime(input: {
   promotion: Pick<PromotionRow, 'is_enabled' | 'starts_at' | 'ends_at' | 'allow_uncleared_purchase'> | null
 }): boolean {
   if (input.accountStatus && input.accountStatus !== 'active') return false
-  if (input.pilotClearanceStatus === 'cleared_to_fly') return true
-  return Boolean(input.promotion && isPromotionLive(input.promotion) && input.promotion.allow_uncleared_purchase)
+  return true
 }
 
 export function formatBonusHours(hours: number): string {

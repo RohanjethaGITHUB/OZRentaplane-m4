@@ -71,7 +71,9 @@ export async function generateCheckoutBookingInvoicePdf(params: {
       created_at,
       paid_at,
       customer_id,
-      waiver_reason
+      waiver_reason,
+      block_time_hours_deducted,
+      block_time_hours_after
     `)
 
   if (invoiceId) {
@@ -133,8 +135,15 @@ export async function generateCheckoutBookingInvoicePdf(params: {
                    'Cessna 172N'
   const aircraftModel = cleanAircraftModel(rawModel, aircraftReg)
 
+  // Checkout flight time paid from the block time package (migration 124).
+  const btDeducted = chkInvoice.block_time_hours_deducted != null ? Number(chkInvoice.block_time_hours_deducted) : null
+  const btAfter = chkInvoice.block_time_hours_after != null ? Number(chkInvoice.block_time_hours_after) : null
+  const isBlockTime = btDeducted != null && btDeducted > 0
+
   const statusLabel = isPaid ? 'PAID' : isWaived ? 'WAIVED' : 'PAYMENT REQUIRED'
-  const footerNote = isPromo && !promoLandingCharged
+  const footerNote = isBlockTime
+    ? `Your checkout flight time (${btDeducted!.toFixed(1)}h) was deducted from your block time package${btAfter != null ? ` — ${btAfter.toFixed(1)}h remaining` : ''}. ${isPaid ? 'This receipt confirms payment of the remaining charges.' : 'Only the charges shown are payable.'} All prices include GST.`
+    : isPromo && !promoLandingCharged
     ? 'Your checkout flight and landing fees were covered by the free checkout included with your Black Friday block time package. Nothing to pay.'
     : isPromo && isPaid
     ? 'Your checkout flight was covered by your Black Friday free checkout. This receipt confirms payment of the landing fees. All prices include GST.'
@@ -195,7 +204,24 @@ export async function generateCheckoutBookingInvoicePdf(params: {
 
   const lineItems: InvoiceLineItem[] = []
 
-  if (baseFlightDollars > 0 || !isWaived) {
+  if (isBlockTime) {
+    const vdoSuffix = vdoStart != null && vdoEnd != null ? ` (VDO ${vdoStart.toFixed(1)} → ${vdoEnd.toFixed(1)})` : ''
+    lineItems.push({
+      description: `Checkout Flight Rental — ${aircraftReg} (${aircraftModel})${vdoSuffix} · Block Time deduction (${btDeducted!.toFixed(1)}h deducted${btAfter != null ? ` · ${btAfter.toFixed(1)}h remaining` : ''})`,
+      quantity: btDeducted!,
+      unitPrice: 0,
+      amount: 0,
+    })
+    const shortfallHours = roundToCents(Math.max(vdoHours - btDeducted!, 0))
+    if (shortfallHours > 0 || baseFlightDollars > 0) {
+      lineItems.push({
+        description: 'Checkout Flight Rental — hours not covered by block time package',
+        quantity: shortfallHours,
+        unitPrice: hourlyRate,
+        amount: baseFlightDollars,
+      })
+    }
+  } else if (baseFlightDollars > 0 || !isWaived) {
     const vdoSuffix = vdoStart != null && vdoEnd != null ? ` (VDO ${vdoStart.toFixed(1)} → ${vdoEnd.toFixed(1)})` : ''
     lineItems.push({
       description: `Checkout Flight Rental — ${aircraftReg} (${aircraftModel})${vdoSuffix}`,

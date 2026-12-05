@@ -20,6 +20,9 @@ type Submission = {
   reviewed_at: string | null
   signedReceiptUrl: string | null
   isPdf: boolean
+  kind?: string | null
+  topup_hours?: number | null
+  topup_amount?: number | null
 }
 
 const STATUS: Record<string, { label: string; pill: string; ring: string }> = {
@@ -72,7 +75,9 @@ export default function BlockTimeBankTransferReviewPanel({ submissions }: { subm
           <div key={sub.id} className={`overflow-hidden rounded-xl border bg-white ${st.ring}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef2f7] bg-[#f8fafc] px-4 py-2.5">
               <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#64748b]">
-                Receipt {submissions.length - idx} · {sydney(sub.submitted_at)}
+                {sub.kind === 'topup'
+                  ? `Top-up +${Number(sub.topup_hours ?? 0)}h · ${Number(sub.topup_amount ?? 0).toLocaleString('en-AU', { style: 'currency', currency: 'AUD' })}`
+                  : `Receipt ${submissions.length - idx}`} · {sydney(sub.submitted_at)}
               </p>
               <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] ${st.pill}`}>
                 {st.label}
@@ -131,7 +136,7 @@ export default function BlockTimeBankTransferReviewPanel({ submissions }: { subm
                       >
                         <LoadingButtonContent loading={busy === 'approve'} loadingLabel="Activating...">
                           <span className="material-symbols-outlined text-[18px]">check_circle</span>
-                          Approve &amp; activate package
+                          {sub.kind === 'topup' ? 'Approve & add hours' : 'Approve & activate package'}
                         </LoadingButtonContent>
                       </button>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

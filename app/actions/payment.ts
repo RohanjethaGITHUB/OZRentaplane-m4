@@ -200,9 +200,9 @@ export async function createBlockTimePurchaseIntent(packageId: string) {
     throw new Error("Profile not found.");
   }
 
-  // Eligibility: cleared pilots always; uncleared pilots only while a live
-  // promotion allows it. Blocked/archived accounts never. Enforced here so the
-  // rule cannot be bypassed by calling the action directly.
+  // Eligibility: any active account, cleared or not (lib/promotions.ts).
+  // Blocked/archived accounts never. Enforced here so the rule cannot be
+  // bypassed by calling the action directly.
   const livePromotion = await getLivePromotion(supabase);
   if (
     !canPurchaseBlockTime({
@@ -287,11 +287,17 @@ export async function createBlockTimePurchaseIntent(packageId: string) {
     const keep = new Set((receipts ?? []).map((r) => r.purchase_id));
     const deletable = pendingIds.filter((id) => !keep.has(id));
     if (deletable.length > 0) {
-      await supabase.from("pilot_block_time_purchases").delete().in("id", deletable);
+      await createAdminClient()
+        .from("pilot_block_time_purchases")
+        .delete()
+        .in("id", deletable)
+        .eq("user_id", user.id)
+        .eq("status", "pending");
     }
   }
 
-  const { data: purchase, error: purchaseErr } = await supabase
+  // Service role: customers have no write access to this table (migration 125).
+  const { data: purchase, error: purchaseErr } = await createAdminClient()
     .from("pilot_block_time_purchases")
     .insert({
       user_id: user.id,
@@ -369,7 +375,7 @@ export async function createBlockTimePurchaseIntent(packageId: string) {
     ? session.payment_intent
     : (session.payment_intent as { id?: string } | null)?.id ?? null;
 
-  const { error: updatePurchaseErr } = await supabase
+  const { error: updatePurchaseErr } = await createAdminClient()
     .from("pilot_block_time_purchases")
     .update({
       stripe_payment_intent_id: paymentIntentId,
@@ -1976,7 +1982,7 @@ export async function adminSettleBlockTimeInvoice(input: {
       .from("invoices")
       .select("id")
       .eq("booking_id", invoice.booking_id)
-      .eq("status", "awaiting");
+      .in("status", ["awaiting", "bank_transfer_pending_review"]);
 
     if (!remainingAwaiting || remainingAwaiting.length === 0) {
       await supabase
@@ -2041,7 +2047,9 @@ export async function cancelPendingBlockTimePurchase(purchaseId: string) {
     throw new Error("This purchase has a receipt awaiting review and cannot be discarded.");
   }
 
-  await supabase
+  // Service role: customers have no write access to this table (migration 125).
+  // Scoped to the caller's own pending purchase.
+  await createAdminClient()
     .from("pilot_block_time_purchases")
     .delete()
     .eq("id", purchaseId)

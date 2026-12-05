@@ -31,6 +31,8 @@ type Props = {
     checkout_calculated_amount_cents?: number | null
     checkout_landing_subtotal_cents?: number | null
     checkout_final_amount_cents?: number | null
+    block_time_hours_deducted?: number | null
+    block_time_hours_after?: number | null
   } | null
   landingCharges?: Array<{
     airportLabel: string
@@ -130,6 +132,11 @@ export default function CheckoutPaymentCard({
     : (rateCents > 0 && flightChargeCents > 0
         ? Number((flightChargeCents / rateCents).toFixed(1))
         : null)
+
+  // Flight time paid from the block time package (migration 124).
+  const btDeducted = checkoutInvoice.block_time_hours_deducted != null ? Number(checkoutInvoice.block_time_hours_deducted) : 0
+  const btAfter = checkoutInvoice.block_time_hours_after != null ? Number(checkoutInvoice.block_time_hours_after) : null
+  const btShortfallHours = btDeducted > 0 && vdoHours != null ? Math.max(0, Number((vdoHours - btDeducted).toFixed(1))) : 0
 
   const effectiveLandingCents = landingSubtotalCents > 0
     ? landingSubtotalCents
@@ -251,7 +258,13 @@ export default function CheckoutPaymentCard({
             <div className="flex items-start justify-between gap-3 text-[#152d5a]">
               <div className="min-w-0 flex-1">
                 <p className="font-medium">Aircraft hire (VDO)</p>
-                {vdoHours != null && (
+                {btDeducted > 0 ? (
+                  <p className="mt-0.5 text-[11px] sm:text-[12px] tabular-nums text-[#4b6390]">
+                    {btDeducted.toFixed(1)} hrs paid from your block time package
+                    {btAfter != null ? ` (${btAfter.toFixed(1)} hrs left)` : ''}
+                    {btShortfallHours > 0 ? ` + $${ratePerHour} × ${btShortfallHours.toFixed(1)} hrs` : ''}
+                  </p>
+                ) : vdoHours != null && (
                   <p className="mt-0.5 text-[11px] sm:text-[12px] tabular-nums text-[#4b6390]">
                     ${ratePerHour} × {Number(vdoHours).toFixed(1)} hrs = ${money(flightChargeCents)}
                   </p>

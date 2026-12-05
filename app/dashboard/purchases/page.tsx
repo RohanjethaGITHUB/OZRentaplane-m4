@@ -186,10 +186,10 @@ export default async function PurchaseHistoryPage({
       .order('deducted_at', { ascending: false }),
     supabase
       .from('invoices')
-      .select('id, invoice_number, total, created_at, pdf_url, booking_id')
+      .select('id, invoice_number, total, created_at, pdf_url, booking_id, status')
       .eq('user_id', user.id)
       .eq('is_block_time_overage', true)
-      .eq('status', 'awaiting')
+      .in('status', ['awaiting', 'bank_transfer_pending_review'])
       .order('created_at', { ascending: true }),
     // Unpaid landing fee invoices — block time flight invoices that are not
     // overage invoices. Paid via Stripe or bank transfer (admin confirms).
@@ -242,6 +242,7 @@ export default async function PurchaseHistoryPage({
     total: number
     created_at: string
     pdf_url: string | null
+    status?: string | null
   }[]
   const outstandingLandingInvoices = (landingInvoiceRows ?? []) as {
     id: string
@@ -415,7 +416,12 @@ export default async function PurchaseHistoryPage({
                     )}
                   </p>
                 </div>
-                {ONLINE_PAYMENTS_ENABLED ? (
+                {invoice.status === 'bank_transfer_pending_review' ? (
+                  <span className="inline-flex items-center justify-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-4 py-2 text-[12px] font-semibold text-amber-800">
+                    <span className="material-symbols-outlined text-[16px]">hourglass_top</span>
+                    Bank transfer receipt under review
+                  </span>
+                ) : ONLINE_PAYMENTS_ENABLED ? (
                   <form action={createBlockTimeOveragePaymentSession.bind(null, invoice.id)}>
                     <button
                       type="submit"

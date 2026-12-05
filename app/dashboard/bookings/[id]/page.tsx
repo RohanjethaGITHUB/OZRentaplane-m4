@@ -378,6 +378,8 @@ function NextActionCard({
     checkout_calculated_amount_cents?: number | null
     checkout_landing_subtotal_cents?: number | null
     checkout_final_amount_cents?: number | null
+    block_time_hours_deducted?: number | null
+    block_time_hours_after?: number | null
   } | null
   checkoutLandingCharges?:  InvoiceLandingChargePreview[]
   bankTransferSubmission?:  { id: string; status: string } | null
@@ -1439,7 +1441,8 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
           id, invoice_number, subtotal_cents, advance_applied_cents, stripe_amount_due_cents, status,
           vdo_reading, vdo_start_reading, vdo_end_reading,
           checkout_duration_hours, checkout_rate_cents_per_hour, checkout_calculated_amount_cents,
-          checkout_landing_subtotal_cents, checkout_final_amount_cents
+          checkout_landing_subtotal_cents, checkout_final_amount_cents,
+          block_time_hours_deducted, block_time_hours_after
         `)
         .eq('booking_id', booking.id)
         .order('created_at', { ascending: false })

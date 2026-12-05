@@ -45,6 +45,8 @@ type Props = {
   noShowLocked: boolean
   /** Pilot holds an unused promotion free checkout credit (Black Friday). */
   hasFreeCheckoutCredit?: boolean
+  /** Pilot's active block time package (hours > 0), if any. */
+  blockTimePackage?: { hoursRemaining: number; packageName: string; expiresAt: string } | null
 }
 
 type OutcomeKey =
@@ -138,6 +140,7 @@ export default function AdminCheckoutActions({
   scheduledStart,
   noShowLocked,
   hasFreeCheckoutCredit = false,
+  blockTimePackage = null,
 }: Props) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
@@ -148,6 +151,7 @@ export default function AdminCheckoutActions({
   const [paymentWaived, setPaymentWaived] = useState(false)
   const [chargeDespiteCredit, setChargeDespiteCredit] = useState(false)
   const [promoLandingMode, setPromoLandingMode] = useState<PromoLandingMode>('free')
+  const [deductBlockTime, setDeductBlockTime] = useState(false)
   const [waiverReason, setWaiverReason] = useState('')
   const [hourlyRate, setHourlyRate] = useState(String(CHECKOUT_RATE_PER_HOUR))
   const [adminNote, setAdminNote] = useState('')
@@ -207,6 +211,7 @@ export default function AdminCheckoutActions({
     setManualPaymentNote('')
     setChargeDespiteCredit(false)
     setPromoLandingMode('free')
+    setDeductBlockTime(false)
     setError(null)
     setLandingRows([{ id: Date.now(), airportId: defaultAirportId, landingCount: '1' }])
   }
@@ -225,6 +230,7 @@ export default function AdminCheckoutActions({
     setManualPaymentNote('')
     setSubmissionConfirmation(null)
     setSubmitAttempted(false)
+    setDeductBlockTime(false)
     setError(null)
   }
 
@@ -264,11 +270,22 @@ export default function AdminCheckoutActions({
     readingsError = validationError instanceof Error ? validationError.message.replace(/^VALIDATION: /, '') : 'Invalid readings.'
   }
 
-  const vdoBaseCents        = !paymentWaived && validHourlyRate && vdoReading != null ? Math.round(vdoReading * Math.round(hourlyRateNum * 100)) : 0
+  // Block time: flight hours come out of the package; only hours the package
+  // cannot cover are charged at the hourly rate (mirrors migration 124).
+  const deductActive        = Boolean(blockTimePackage) && deductBlockTime && !paymentWaived
+  const packageHoursBefore  = blockTimePackage?.hoursRemaining ?? 0
+  const hoursFromPackage    = deductActive && vdoReading != null && vdoReading > 0
+    ? Math.round(Math.min(vdoReading, packageHoursBefore) * 100) / 100
+    : 0
+  const packageHoursAfter   = Math.max(0, Math.round((packageHoursBefore - hoursFromPackage) * 100) / 100)
+  const billableHours       = vdoReading != null ? Math.max(0, Math.round((vdoReading - hoursFromPackage) * 100) / 100) : null
+  const shortfallHours      = deductActive ? (billableHours ?? 0) : 0
+  const vdoBaseCents        = !paymentWaived && validHourlyRate && billableHours != null ? Math.round(billableHours * Math.round(hourlyRateNum * 100)) : 0
   const landingSubtotalCents = validLandingCharges.reduce((sum, row) => sum + LANDING_FEE_CENTS * row.landingCount, 0)
   // Black Friday free checkout applies (pilot has a credit, admin did not waive
   // or choose to charge normally). Hire is always free; landing fees per admin.
-  const promoActive         = hasFreeCheckoutCredit && !paymentWaived && !chargeDespiteCredit
+  // Not used when the flight time is paid from block time instead.
+  const promoActive         = hasFreeCheckoutCredit && !paymentWaived && !chargeDespiteCredit && !deductActive
   const promoChargesLanding = promoActive && promoLandingMode === 'charge'
   const promoDiscountCents  = promoActive ? vdoBaseCents + (promoChargesLanding ? 0 : landingSubtotalCents) : 0
   const finalAmountCents    = paymentWaived ? 0 : vdoBaseCents + landingSubtotalCents - promoDiscountCents
@@ -312,6 +329,7 @@ export default function AdminCheckoutActions({
       suppressPaymentRequestEmail: !paymentWaived && mode === 'mark_paid',
       skipPromoCredit:     hasFreeCheckoutCredit ? chargeDespiteCredit : undefined,
       promoChargeLandingFees: promoChargesLanding || undefined,
+      deductBlockTime:     deductActive || undefined,
       manualPayment: !paymentWaived && mode === 'mark_paid'
         ? {
             paymentMethod: manualPaymentMethod,
@@ -516,7 +534,56 @@ export default function AdminCheckoutActions({
           <p className="text-sm text-[#4b6390] leading-relaxed">{outcome.body}</p>
         </div>
 
-        {hasFreeCheckoutCredit && !paymentWaived && (
+        {blockTimePackage && !paymentWaived && (
+          <div className={`mt-4 rounded-xl border p-3.5 sm:p-4 ${deductBlockTime ? 'border-sky-300 bg-sky-50' : 'border-[#152d5a]/10 bg-[#f7f9fc]'}`}>
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deductBlockTime}
+                onChange={(e) => {
+                  setDeductBlockTime(e.target.checked)
+                  // amounts change — drop any half-filled manual payment
+                  setShowManualPaymentFields(false)
+                  setManualAmount('')
+                  setSubmissionConfirmation(null)
+                }}
+                disabled={isPending}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300"
+              />
+              <span className="flex-1">
+                <span className="block text-sm font-semibold text-[#152d5a]">Deduct flight time from block-time package</span>
+                <span className="mt-0.5 block text-sm leading-relaxed text-[#4b6390]">
+                  {blockTimePackage.packageName} · {packageHoursBefore.toFixed(1)}h remaining. The VDO hours come out of the
+                  package and the customer is only invoiced for the landing fees.
+                </span>
+              </span>
+            </label>
+
+            {deductBlockTime && (
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center justify-between rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm">
+                  <span className="text-[#4b6390]">Package balance</span>
+                  <span className="font-semibold tabular-nums text-[#152d5a]">
+                    {packageHoursBefore.toFixed(1)}h → {vdoReading != null && vdoReading > 0 ? `${packageHoursAfter.toFixed(1)}h` : '—'}
+                  </span>
+                </div>
+                {shortfallHours > 0 && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+                    The package only has {packageHoursBefore.toFixed(1)}h. {hoursFromPackage.toFixed(1)}h is taken from the package and the
+                    remaining {shortfallHours.toFixed(1)}h is charged at the hourly rate below.
+                  </p>
+                )}
+                {hasFreeCheckoutCredit && (
+                  <p className="text-xs leading-relaxed text-[#4b6390]">
+                    The pilot&apos;s Black Friday free checkout is not used and stays available for a later checkout.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {hasFreeCheckoutCredit && !paymentWaived && !deductActive && (
           <div className={`mt-4 rounded-xl border p-3.5 sm:p-4 ${chargeDespiteCredit ? 'border-[#152d5a]/10 bg-[#f7f9fc]' : 'border-amber-300 bg-amber-50'}`}>
             <div className="flex items-start gap-2.5">
               <span className="material-symbols-outlined text-[20px] text-amber-600">redeem</span>
@@ -692,7 +759,11 @@ export default function AdminCheckoutActions({
                         disabled={isPending}
                       />
                     </div>
-                    <p className="mt-1.5 text-xs text-gray-400">Applied to VDO duration for hire cost</p>
+                    <p className="mt-1.5 text-xs text-gray-400">
+                      {deductActive
+                        ? 'Only charged for hours the block-time package cannot cover'
+                        : 'Applied to VDO duration for hire cost'}
+                    </p>
                   </div>
 
                   <div className="mt-5">
@@ -763,8 +834,16 @@ export default function AdminCheckoutActions({
                     <span className="text-xs sm:text-sm text-gray-500">VDO total</span>
                     <span className="text-xs sm:text-sm font-medium text-gray-900 tabular-nums flex-shrink-0">{vdoReading != null ? `${vdoReading.toFixed(1)} h` : '—'}</span>
                   </div>
+                  {deductActive && (
+                    <div className="flex items-baseline justify-between gap-2 py-1.5">
+                      <span className="text-xs sm:text-sm text-sky-700">Paid from block time</span>
+                      <span className="text-xs sm:text-sm font-medium text-sky-700 tabular-nums flex-shrink-0">{vdoReading != null ? `${hoursFromPackage.toFixed(1)} h` : '—'}</span>
+                    </div>
+                  )}
                   <div className="flex items-baseline justify-between gap-2 py-1.5">
-                    <span className="text-xs sm:text-sm text-gray-500">Aircraft hire</span>
+                    <span className="text-xs sm:text-sm text-gray-500">
+                      Aircraft hire{deductActive && shortfallHours > 0 ? ` (${shortfallHours.toFixed(1)} h)` : ''}
+                    </span>
                     <span className="text-xs sm:text-sm font-medium text-gray-900 tabular-nums flex-shrink-0">{validHourlyRate && vdoReading != null ? `$${(vdoBaseCents / 100).toFixed(2)}` : '—'}</span>
                   </div>
                   <div className="flex items-baseline justify-between gap-2 py-1.5">
@@ -845,12 +924,19 @@ export default function AdminCheckoutActions({
                       {submissionConfirmation === 'promo_free'
                         ? 'Settle this checkout with the Black Friday free checkout?'
                         : submissionConfirmation === 'send_invoice'
-                        ? (promoChargesLanding ? 'Send landing fee invoice to customer?' : 'Send invoice to customer?')
-                        : (promoChargesLanding ? 'Mark landing fees as already paid?' : 'Mark payment as already received?')}
+                        ? (promoChargesLanding || deductActive ? 'Send landing fee invoice to customer?' : 'Send invoice to customer?')
+                        : (promoChargesLanding || deductActive ? 'Mark landing fees as already paid?' : 'Mark payment as already received?')}
                     </p>
                     <p className="mt-1 text-xs sm:text-sm text-[#4b6390] leading-relaxed">
                       {submissionConfirmation === 'promo_free'
                         ? 'The checkout flight and landing fees are covered by the pilot’s Black Friday free checkout. The invoice is created at $0, the booking is completed and the outcome takes effect straight away. Nothing is charged and any account credit is left untouched.'
+                        : deductActive
+                        ? `${hoursFromPackage.toFixed(1)}h will be deducted from the pilot’s block-time package (${packageHoursBefore.toFixed(1)}h → ${packageHoursAfter.toFixed(1)}h). This cannot be undone from this screen. ` +
+                          (estimatedAmountDue === 0
+                            ? 'Nothing is left to pay, so the checkout is completed straight away.'
+                            : submissionConfirmation === 'send_invoice'
+                            ? `The customer is asked to pay ${money(estimatedAmountDue)} from their booking page.`
+                            : `${money(estimatedAmountDue)} is recorded as already received. No invoice email is sent.`)
                         : submissionConfirmation === 'send_invoice'
                         ? (promoChargesLanding
                           ? `The checkout flight is free (Black Friday). The customer is asked to pay only the landing fees of ${money(estimatedAmountDue)} from their booking page.`
@@ -908,7 +994,7 @@ export default function AdminCheckoutActions({
                       Settle with Black Friday free checkout ($0)
                     </LoadingButtonContent>
                   </button>
-                ) : promoChargesLanding && estimatedAmountDue === 0 ? (
+                ) : (promoChargesLanding || deductActive) && estimatedAmountDue === 0 ? (
                   // Account credit covers the landing fees — nothing left to collect.
                   <button
                     type="button"
@@ -917,7 +1003,9 @@ export default function AdminCheckoutActions({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#152d5a] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#102243] disabled:opacity-50"
                   >
                     <LoadingButtonContent loading={isPending} loadingLabel="Saving…">
-                      Complete checkout (landing fees paid from account credit)
+                      {deductActive
+                        ? 'Complete checkout (nothing left to pay)'
+                        : 'Complete checkout (landing fees paid from account credit)'}
                     </LoadingButtonContent>
                   </button>
                 ) : (
@@ -929,7 +1017,7 @@ export default function AdminCheckoutActions({
                       className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
                     >
                       <LoadingButtonContent loading={isPending} loadingLabel="Saving…">
-                        {promoChargesLanding
+                        {promoChargesLanding || deductActive
                           ? `Send Landing Fee Invoice (${money(estimatedAmountDue)})`
                           : 'Send Invoice (customer pays later)'}
                       </LoadingButtonContent>
@@ -943,7 +1031,7 @@ export default function AdminCheckoutActions({
                       <LoadingButtonContent loading={isPending} loadingLabel="Saving…">
                         {showManualPaymentFields
                           ? 'Confirm and Complete'
-                          : promoChargesLanding
+                          : promoChargesLanding || deductActive
                           ? 'Landing Fees Already Paid (settle now)'
                           : 'Mark as Already Paid (settle now)'}
                       </LoadingButtonContent>

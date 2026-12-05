@@ -2,7 +2,12 @@ import 'server-only'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendEmail } from '@/lib/email/send-email'
-import { blockTimePurchaseConfirmedEmail, adminBlockTimePurchaseConfirmedEmail } from '@/lib/email/templates/block-time'
+import {
+  blockTimePurchaseConfirmedEmail,
+  adminBlockTimePurchaseConfirmedEmail,
+  blockTimeTopupConfirmedEmail,
+  adminBlockTimeTopupConfirmedEmail,
+} from '@/lib/email/templates/block-time'
 import { requestPdfGeneration } from '@/lib/invoices/request-pdf'
 import { emitBlockTimeUpdated, emitBookingChanged, emitClearanceUpdated, emitOpsChanged, emitPaymentUpdated } from '@/lib/realtime/emit'
 
@@ -45,8 +50,56 @@ export function blockTimeTransferReference(
   return `OZ-${purchaseId.replace(/-/g, '').slice(0, 8).toUpperCase()}`
 }
 
+/**
+ * Payment reference for a block time TOP-UP bank transfer:
+ *   "TU-" + name (letters, max 8) + "-" + DDHHmm (Sydney time)
+ * e.g. "TU-JOHNSMIT-051430" — 18 characters max, distinct from the "OZ-"
+ * package reference so the team can tell the two apart in the bank feed.
+ */
+export function blockTimeTopupTransferReference(
+  fullName: string | null | undefined,
+  at: string | Date = new Date(),
+): string {
+  const namePart = (fullName ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-zA-Z]/g, '')
+    .toUpperCase()
+    .slice(0, 8)
+  const parts = new Intl.DateTimeFormat('en-AU', {
+    timeZone: 'Australia/Sydney',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(at))
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+  const stamp = `${get('day')}${get('hour')}${get('minute')}`
+  return `TU-${namePart.length >= 2 ? namePart : 'PILOT'}-${stamp}`
+}
+
 function roundToCents(value: number) {
   return Math.round(value * 100) / 100
+}
+
+/**
+ * GST-inclusive total -> { subtotal, gstAmount, total } that satisfies the
+ * invoices table checks (gst_amount = ROUND(subtotal / 10, 2) and
+ * total = subtotal + gst_amount). Mirrors block_time_gst_parts (migration 104):
+ * the naive total/1.1 split breaks the check for some totals (e.g. $500.00).
+ */
+export function gstPartsForTotal(totalAmount: number): { subtotal: number; gstAmount: number; total: number } {
+  const totalCents = Math.round(totalAmount * 100)
+  const baseCents = Math.round(totalCents / 1.1)
+  for (let delta = -2; delta <= 2; delta++) {
+    const subCents = baseCents + delta
+    const gstCents = Math.round(subCents / 10)
+    if (subCents + gstCents === totalCents) {
+      return { subtotal: subCents / 100, gstAmount: gstCents / 100, total: totalCents / 100 }
+    }
+  }
+  const gstCents = Math.round(baseCents / 10)
+  return { subtotal: baseCents / 100, gstAmount: gstCents / 100, total: (baseCents + gstCents) / 100 }
 }
 
 function one<T>(value: T | T[] | null | undefined): T | null {
@@ -78,6 +131,8 @@ export async function approveBlockTimeBankTransfer(
     })
     .eq('id', submissionId)
     .eq('status', 'pending_review')
+    // Top-up receipts are approved by approveBlockTimeTopupBankTransfer.
+    .neq('kind', 'topup')
     .select('id, purchase_id, customer_id, reference, promotion_id, promo_bonus_hours, promo_free_checkout')
     .maybeSingle()
 
@@ -150,9 +205,7 @@ export async function approveBlockTimeBankTransfer(
     }
     const creditedHours = packageHours + promoBonusHours
 
-    const total = roundToCents(amountPaid)
-    const subtotal = roundToCents(total / 1.1)
-    const gstAmount = roundToCents(total - subtotal)
+    const { subtotal, gstAmount, total } = gstPartsForTotal(roundToCents(amountPaid))
     const activatedAt = new Date()
     const activationExpiry = new Date(activatedAt.getTime() + validityDays * 24 * 60 * 60 * 1000).toISOString()
 
@@ -423,4 +476,241 @@ export async function approveBlockTimeBankTransfer(
     await revertSubmission()
     throw error
   }
+}
+
+/**
+ * Approves a pending block time TOP-UP bank-transfer submission
+ * (kind = 'topup', migration 125). Mirrors the Stripe top-up webhook:
+ * hours added at the purchase's locked rate, expiry extended, paid
+ * 'block_time_topup' invoice + line item, PDF, emails, notification.
+ *
+ * The hours are applied by apply_block_time_topup() with
+ * 'bank_transfer:<submission id>' as its idempotency key, so approving twice
+ * can never add the hours twice. `admin` must be a service-role client.
+ */
+export async function approveBlockTimeTopupBankTransfer(
+  admin: SupabaseClient,
+  submissionId: string,
+  adminUserId: string,
+) {
+  const { data: claimed, error: claimErr } = await admin
+    .from('block_time_bank_transfer_submissions')
+    .update({
+      status: 'approved',
+      reviewed_by: adminUserId,
+      reviewed_at: new Date().toISOString(),
+      admin_note: null,
+    })
+    .eq('id', submissionId)
+    .eq('status', 'pending_review')
+    .eq('kind', 'topup')
+    .select('id, purchase_id, customer_id, reference, topup_hours, topup_amount')
+    .maybeSingle()
+
+  if (claimErr) throw new Error(claimErr.message || 'Failed to approve the submission.')
+  if (!claimed) throw new Error('This top-up receipt is no longer pending review.')
+
+  const idempotencyKey = `bank_transfer:${claimed.id}`
+
+  const { data: topupRows, error: topupErr } = await admin.rpc('apply_block_time_topup', {
+    p_purchase_id: claimed.purchase_id,
+    p_hours: Number(claimed.topup_hours),
+    p_stripe_payment_intent_id: idempotencyKey,
+  })
+
+  if (topupErr || !topupRows?.[0]) {
+    await admin
+      .from('block_time_bank_transfer_submissions')
+      .update({ status: 'pending_review', reviewed_by: null, reviewed_at: null })
+      .eq('id', submissionId)
+    throw new Error(topupErr?.message || 'The top-up could not be applied to the package.')
+  }
+
+  const topup = topupRows[0] as {
+    out_topup_id: string
+    out_already_applied: boolean
+    out_user_id: string
+    out_package_name: string
+    out_hours_added: number
+    out_amount_paid: number
+    out_rate_per_hour: number
+    out_validity_extension_days: number
+    out_new_hours_remaining: number
+    out_new_expires_at: string
+  }
+
+  // ── Everything below is best-effort: the hours are already on the package. ──
+  const approvedAt = new Date().toISOString()
+  const amountPaid = Number(topup.out_amount_paid)
+  const amounts = gstPartsForTotal(amountPaid)
+  let invoice: { id: string; invoice_number: string } | null = null
+
+  try {
+    const { data: topupRow } = await admin
+      .from('block_time_topups')
+      .select('invoice_id')
+      .eq('id', topup.out_topup_id)
+      .maybeSingle()
+
+    if (topupRow?.invoice_id) {
+      const { data: existing } = await admin
+        .from('invoices')
+        .select('id, invoice_number')
+        .eq('id', topupRow.invoice_id)
+        .maybeSingle()
+      invoice = existing ?? null
+    }
+
+    if (!invoice) {
+      const { data: inserted, error: invoiceErr } = await admin
+        .from('invoices')
+        .insert({
+          type: 'block_time_topup',
+          user_id: topup.out_user_id,
+          block_time_purchase_id: claimed.purchase_id,
+          subtotal: amounts.subtotal,
+          gst_amount: amounts.gstAmount,
+          total: amounts.total,
+          status: 'paid',
+          payment_method: 'bank_transfer',
+          bank_transfer_reference: claimed.reference,
+          bank_transfer_confirmed_at: approvedAt,
+          bank_transfer_confirmed_by: adminUserId,
+          paid_at: approvedAt,
+        })
+        .select('id, invoice_number')
+        .single()
+      if (invoiceErr || !inserted) throw new Error(invoiceErr?.message || 'Failed to create the top-up invoice.')
+      invoice = inserted
+
+      await admin.from('invoice_line_items').insert({
+        invoice_id: inserted.id,
+        type: 'block_time_hours',
+        description: `${topup.out_package_name} Block Time top-up`,
+        quantity: Number(topup.out_hours_added),
+        unit_price: Number(topup.out_rate_per_hour),
+        amount: amountPaid,
+        display_order: 1,
+      })
+
+      await admin.from('block_time_topups').update({ invoice_id: inserted.id }).eq('id', topup.out_topup_id)
+    }
+  } catch (invoiceFailure: any) {
+    console.error('[block-time-bank-transfer] top-up invoice creation failed (hours already added)', invoiceFailure?.message)
+    await admin.from('verification_events').insert({
+      user_id: topup.out_user_id,
+      actor_role: 'system',
+      event_type: 'message',
+      title: 'Block time top-up applied but invoice missing — manual follow-up required',
+      body: `Bank transfer top-up ${claimed.id} added ${topup.out_hours_added}h, but the tax invoice could not be created: ${invoiceFailure?.message ?? 'unknown error'}.`,
+      is_read: false,
+      email_status: 'pending',
+    })
+  }
+
+  try {
+    const { data: profile } = await admin
+      .from('profiles')
+      .select('full_name, first_name, last_name, phone_country_code, phone_number, email, pilot_arn')
+      .eq('id', topup.out_user_id)
+      .single()
+
+    let pdfResult: Awaited<ReturnType<typeof requestPdfGeneration>> = null
+    if (invoice) {
+      pdfResult = await requestPdfGeneration({
+        type: 'block_time_topup',
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoice_number,
+        userId: topup.out_user_id,
+        createdAt: approvedAt,
+        packageName: topup.out_package_name,
+        hoursAdded: Number(topup.out_hours_added),
+        ratePerHour: Number(topup.out_rate_per_hour),
+        amountPaid,
+        subtotal: amounts.subtotal,
+        gstAmount: amounts.gstAmount,
+        total: amounts.total,
+        newExpiresAt: topup.out_new_expires_at,
+        customerProfile: profile ?? null,
+      }).catch(() => null)
+    }
+
+    const expiryLabel = new Date(topup.out_new_expires_at).toLocaleDateString('en-AU', {
+      timeZone: 'Australia/Sydney',
+      dateStyle: 'medium',
+    })
+
+    if (profile?.email) {
+      const template = blockTimeTopupConfirmedEmail({
+        pilotFirstName: profile.first_name?.trim() || profile.full_name?.split(' ')[0]?.trim() || 'Pilot',
+        packageName: topup.out_package_name,
+        hoursAdded: Number(topup.out_hours_added),
+        newBalance: Number(topup.out_new_hours_remaining),
+        ratePerHour: Number(topup.out_rate_per_hour),
+        newExpiresAt: expiryLabel,
+        extensionDays: Number(topup.out_validity_extension_days),
+        amountPaid,
+        invoiceNumber: invoice?.invoice_number ?? null,
+        pdfUrl: pdfResult?.pdfUrl ?? null,
+      })
+      await sendEmail({
+        to: profile.email,
+        subject: template.subject,
+        html: template.html,
+        eventType: 'block_time_topup_confirmed',
+        entityType: 'block_time_purchase',
+        entityId: claimed.purchase_id,
+        metadata: { invoiceId: invoice?.id ?? null, paymentMethod: 'bank_transfer', hoursAdded: Number(topup.out_hours_added) },
+        attachments: pdfResult ? [pdfResult.attachment] : undefined,
+      }).catch((e) => console.error('[block-time-bank-transfer] top-up customer email failed:', e))
+    }
+
+    if (ADMIN_EMAIL) {
+      const adminTemplate = adminBlockTimeTopupConfirmedEmail({
+        customerName:
+          profile?.full_name?.trim() || `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'Customer',
+        customerEmail: profile?.email || '—',
+        customerPhone: profile?.phone_number ? `${profile?.phone_country_code || ''} ${profile.phone_number}`.trim() : null,
+        pilotArn: profile?.pilot_arn || null,
+        packageName: topup.out_package_name,
+        hoursAdded: Number(topup.out_hours_added),
+        newBalance: Number(topup.out_new_hours_remaining),
+        ratePerHour: Number(topup.out_rate_per_hour),
+        newExpiresAt: expiryLabel,
+        extensionDays: Number(topup.out_validity_extension_days),
+        amountPaid,
+        invoiceNumber: invoice?.invoice_number ?? null,
+        pdfUrl: pdfResult?.pdfUrl ?? null,
+        userId: topup.out_user_id,
+      })
+      await sendEmail({
+        to: ADMIN_EMAIL,
+        subject: adminTemplate.subject,
+        html: adminTemplate.html,
+        eventType: 'admin_block_time_topup_confirmed',
+        entityType: 'block_time_purchase',
+        entityId: claimed.purchase_id,
+        metadata: { userId: topup.out_user_id, paymentMethod: 'bank_transfer', amountPaid },
+        attachments: pdfResult ? [pdfResult.attachment] : undefined,
+      }).catch((e) => console.error('[block-time-bank-transfer] top-up admin email failed:', e))
+    }
+
+    await admin.from('verification_events').insert({
+      user_id: topup.out_user_id,
+      actor_role: 'admin',
+      event_type: 'approved',
+      title: 'Block Time top-up added',
+      body: `Your bank transfer was verified and ${Number(topup.out_hours_added)} hours were added to your ${topup.out_package_name} package. New balance: ${Number(topup.out_new_hours_remaining).toFixed(1)} hours, expires ${expiryLabel}.`,
+      is_read: false,
+      email_status: 'skipped',
+    })
+  } catch (notifyErr: any) {
+    console.warn('[block-time-bank-transfer] top-up notifications failed (non-fatal)', notifyErr?.message)
+  }
+
+  void emitBlockTimeUpdated(topup.out_user_id)
+  void emitPaymentUpdated({ userId: topup.out_user_id, invoiceId: invoice?.id })
+  void emitOpsChanged()
+
+  return { purchaseId: claimed.purchase_id as string, userId: topup.out_user_id }
 }

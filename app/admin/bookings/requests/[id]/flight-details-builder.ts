@@ -378,7 +378,11 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
   if (isCheckout && checkoutInvoice) {
     hourlyRateCents = Number(checkoutInvoice.checkout_rate_cents_per_hour) || 29000
     billableHours = Number(checkoutInvoice.checkout_duration_hours) || (vdoHours ?? 0)
-    flightAmountCents = Number(checkoutInvoice.checkout_calculated_amount_cents) || Math.round(billableHours * hourlyRateCents)
+    // A stored 0 is real (flight time paid from block time, migration 124) —
+    // only recompute when the column is missing.
+    flightAmountCents = checkoutInvoice.checkout_calculated_amount_cents != null
+      ? Number(checkoutInvoice.checkout_calculated_amount_cents)
+      : Math.round(billableHours * hourlyRateCents)
     landingSubtotalCents = Number(checkoutInvoice.checkout_landing_subtotal_cents) ?? landingSubtotalCents
     subtotalCents = Number(checkoutInvoice.checkout_final_amount_cents) || (flightAmountCents + landingSubtotalCents)
     advanceAppliedCents = Number(checkoutInvoice.advance_applied_cents) || 0

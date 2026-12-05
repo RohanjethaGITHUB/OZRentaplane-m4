@@ -55,7 +55,7 @@ export default async function AdminBlockTimePurchasesPage() {
   const { data: rows } = await supabase
     .from('block_time_bank_transfer_submissions')
     .select(`
-      id, purchase_id, customer_id, status, submitted_at, reviewed_at,
+      id, purchase_id, customer_id, status, submitted_at, reviewed_at, kind, topup_hours, topup_amount,
       purchase:pilot_block_time_purchases ( status, hours_purchased, amount_paid, purchased_at, package:block_time_packages ( name ) )
     `)
     .order('submitted_at', { ascending: false })
@@ -145,7 +145,9 @@ export default async function AdminBlockTimePurchasesPage() {
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11.5px]">
               <span className="rounded-md bg-[#f1f5f9] px-2 py-0.5 font-semibold text-[#334155]">
-                {one(purchase?.package as any)?.name ?? 'Block Time'} · {Number(purchase?.hours_purchased ?? 0)}h
+                {one(purchase?.package as any)?.name ?? 'Block Time'} · {r.kind === 'topup'
+                  ? `Top-up +${Number(r.topup_hours ?? 0)}h`
+                  : `${Number(purchase?.hours_purchased ?? 0)}h`}
               </span>
               <span className="rounded-md bg-[#f1f5f9] px-2 py-0.5 font-mono font-semibold text-[#334155]">
                 {blockTimeTransferReference(customer?.full_name, r.purchase_id, purchase?.purchased_at)}
@@ -156,7 +158,9 @@ export default async function AdminBlockTimePurchasesPage() {
         </div>
 
         <div className="pointer-events-none relative z-10 flex items-center justify-between gap-4 border-t border-[#eef2f7] pt-3 sm:min-w-[260px] sm:justify-end sm:border-0 sm:pt-0">
-          <p className="text-xl font-bold tabular-nums text-[#0f2747]">{aud(Number(purchase?.amount_paid ?? 0))}</p>
+          <p className="text-xl font-bold tabular-nums text-[#0f2747]">
+            {aud(Number(r.kind === 'topup' ? r.topup_amount ?? 0 : purchase?.amount_paid ?? 0))}
+          </p>
           <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${st.pill}`}>
             <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
             {st.label}
@@ -180,7 +184,7 @@ export default async function AdminBlockTimePurchasesPage() {
             <div className="min-w-0">
               <h1 className="text-2xl font-bold tracking-tight text-[#0f2747] sm:text-[28px]">Block Time Purchases</h1>
               <p className="mt-0.5 text-[14px] text-[#64748b]">
-                Verify bank transfer receipts. Approving a receipt activates the package.
+                Verify bank transfer receipts. Approving a receipt activates the package, or adds the hours for a top-up.
               </p>
             </div>
           </div>

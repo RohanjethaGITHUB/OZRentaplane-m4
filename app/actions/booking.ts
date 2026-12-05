@@ -619,7 +619,36 @@ export async function submitAndPayPostFlight(
       .maybeSingle(),
   ])
 
+  // Hours this booking already took on an earlier submission (re-submit /
+  // clarification). They are given back before the new deduction
+  // (set_booking_block_time_deduction), so the preview must count them as
+  // available, and the same package must be used again.
+  const adminForUsage = createAdminClient()
+  const { data: priorUsageRows } = await adminForUsage
+    .from('pilot_block_time_usage')
+    .select('purchase_id, hours_deducted, invoice_id')
+    .eq('booking_id', input.booking_id)
+  if ((priorUsageRows ?? []).some((row) => row.invoice_id != null)) {
+    throw new Error('VALIDATION: This flight has already been billed by the operations team. Please contact OZ Rent A Plane to change it.')
+  }
+  const priorDeducted = (priorUsageRows ?? []).reduce((sum, row) => sum + Number(row.hours_deducted || 0), 0)
+  const priorPurchaseId = priorUsageRows?.[0]?.purchase_id ?? null
+
   let activeBlockTimeRow = primaryBlockTime
+  if (priorPurchaseId) {
+    const { data: priorPurchase } = await adminForUsage
+      .from('pilot_block_time_purchases')
+      .select('id, hours_remaining, rate_per_hour, expires_at, hours_purchased, status, package:block_time_packages(name)')
+      .eq('id', priorPurchaseId)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (priorPurchase) {
+      activeBlockTimeRow = {
+        ...priorPurchase,
+        hours_remaining: Math.round((Number(priorPurchase.hours_remaining) + priorDeducted) * 100) / 100,
+      } as typeof priorPurchase
+    }
+  }
   if (!activeBlockTimeRow) {
     const { data: fallbackBlockTime } = await supabase
       .from('pilot_block_time_purchases')
@@ -1039,6 +1068,35 @@ export async function submitAndPayPostFlight(
       stripeCheckoutUrl = session.url
     }
   } else {
+    // 3a. Block time hours — deducted once per booking. The RPC gives back any
+    // hours an earlier submission of this booking took, then deducts the new
+    // amount under a row lock, so a re-submit can never take the hours twice
+    // and a top-up / another flight in between is never overwritten.
+    const deductFromPackage = calc.isBlockTime && calc.blockPackageId && calc.blockHoursDeducted > 0
+    if (deductFromPackage || priorDeducted > 0) {
+      const { data: deductionRows, error: deductionErr } = await adminSupabase.rpc('set_booking_block_time_deduction', {
+        p_booking_id: input.booking_id,
+        p_purchase_id: deductFromPackage ? calc.blockPackageId : null,
+        p_hours: deductFromPackage ? calc.blockHoursDeducted : 0,
+        p_overage_hours: deductFromPackage ? calc.blockOverageHours : 0,
+        p_overage_amount: deductFromPackage ? calc.blockOverageAmountCents / 100 : 0,
+      })
+      if (deductionErr) {
+        console.error('[submitAndPayPostFlight] block time deduction failed:', deductionErr)
+        throw new Error(
+          deductionErr.message?.startsWith('BLOCK_TIME:')
+            ? `VALIDATION: ${deductionErr.message.replace(/^BLOCK_TIME:\s*/, '')}`
+            : 'Failed to deduct your block time hours. Please try again.',
+        )
+      }
+      const deduction = (Array.isArray(deductionRows) ? deductionRows[0] : deductionRows) as
+        { out_hours_before: number | null; out_hours_after: number | null } | null
+      if (deductFromPackage && deduction?.out_hours_after != null) {
+        calc.blockHoursRemainingAfter = Number(deduction.out_hours_after)
+      }
+      void emitBlockTimeUpdated(userId)
+    }
+
     // 3b. Find or create booking invoice for completed payments / bank transfers
     const { data: existingInvoice } = await adminSupabase
       .from('booking_invoices')
@@ -1170,35 +1228,6 @@ export async function submitAndPayPostFlight(
           )
         }
       }
-    }
-
-    // Deduct block time hours for non-Stripe payment paths (isZeroBalance or bank_transfer)
-    if (calc.isBlockTime && calc.blockPackageId && calc.blockHoursDeducted > 0) {
-      const hoursAfter = calc.blockHoursRemainingAfter ?? 0
-      await adminSupabase
-        .from('pilot_block_time_purchases')
-        .update({
-          hours_remaining: hoursAfter,
-          status: hoursAfter <= 0 ? 'exhausted' : 'active',
-          updated_at: now,
-        })
-        .eq('id', calc.blockPackageId)
-
-      await adminSupabase
-        .from('pilot_block_time_usage')
-        .insert({
-          purchase_id: calc.blockPackageId,
-          user_id: userId,
-          booking_id: input.booking_id,
-          invoice_id: null,
-          hours_deducted: calc.blockHoursDeducted,
-          overflow_hours: calc.blockOverageHours,
-          overflow_amount: Math.round(calc.blockOverageAmountCents / 100),
-          hours_before: calc.blockHoursBefore ?? 0,
-          hours_after: hoursAfter,
-        })
-
-      void emitBlockTimeUpdated(userId)
     }
 
     if (invoiceId) {
