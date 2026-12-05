@@ -14,6 +14,11 @@ import { PAYF_RATE_PER_HOUR } from '@/lib/pricing-constants'
 import DocumentViewerModal from '@/components/ui/DocumentViewerModal'
 import AirportSelect from '@/components/ui/AirportSelect'
 import {
+  airportDefaultFeeCents,
+  formatLandingFeeInput,
+  parseLandingFeeInput,
+} from '@/lib/booking/landing-fee'
+import {
   resolveStandardBookingBillingBranch,
   resolveMinimumVdoBilling,
   resolveMinimumVdoBillingDisplay,
@@ -42,6 +47,8 @@ type LandingChargeRow = {
   id: number
   airportId: string
   landingCount: string
+  /** Fee per landing in dollars, pre-filled from the airport, editable. */
+  unitPrice: string
 }
 
 type BlockTimeSummary = {
@@ -71,7 +78,6 @@ type Props = {
   evidenceAttachments?: FlightEvidenceAttachment[]
 }
 
-const LANDING_FEE_CENTS = 2895
 let rowIdCounter = 0
 
 function getInitialAirportId(airports: Airport[]) {
@@ -134,12 +140,13 @@ export default function AdminStandardBillingPanel({
         id: ++rowIdCounter,
         airportId: row.airportId,
         landingCount: String(row.landingCount),
+        unitPrice: formatLandingFeeInput(airportDefaultFeeCents(airports, row.airportId)),
       }))
     }
     const initialAirportId = getInitialAirportId(airports)
     return initialAirportId
-      ? [{ id: ++rowIdCounter, airportId: initialAirportId, landingCount: String(initialFlightRecord.landings) }]
-      : [{ id: ++rowIdCounter, airportId: '', landingCount: '' }]
+      ? [{ id: ++rowIdCounter, airportId: initialAirportId, landingCount: String(initialFlightRecord.landings), unitPrice: formatLandingFeeInput(airportDefaultFeeCents(airports, initialAirportId)) }]
+      : [{ id: ++rowIdCounter, airportId: '', landingCount: '', unitPrice: formatLandingFeeInput(airportDefaultFeeCents(airports, '')) }]
   })
 
   useEffect(() => {
@@ -181,15 +188,22 @@ export default function AdminStandardBillingPanel({
   }
 
   function addLandingRow() {
-    setLandingRows((current) => [...current, { id: ++rowIdCounter, airportId: '', landingCount: '1' }])
+    setLandingRows((current) => [...current, { id: ++rowIdCounter, airportId: '', landingCount: '1', unitPrice: formatLandingFeeInput(airportDefaultFeeCents(airports, '')) }])
   }
 
   function removeLandingRow(id: number) {
     setLandingRows((current) => current.length > 1 ? current.filter((row) => row.id !== id) : current)
   }
 
-  function handleLandingChange(id: number, field: 'airportId' | 'landingCount', value: string) {
-    setLandingRows((current) => current.map((row) => row.id === id ? { ...row, [field]: value } : row))
+  function handleLandingChange(id: number, field: 'airportId' | 'landingCount' | 'unitPrice', value: string) {
+    setLandingRows((current) => current.map((row) => {
+      if (row.id !== id) return row
+      // Picking a different airport re-fills that airport's default fee.
+      if (field === 'airportId') {
+        return { ...row, airportId: value, unitPrice: formatLandingFeeInput(airportDefaultFeeCents(airports, value)) }
+      }
+      return { ...row, [field]: value }
+    }))
   }
 
   const hourlyRateNum = Number(hourlyRate)
@@ -236,16 +250,25 @@ export default function AdminStandardBillingPanel({
     if (!hasAirport && !row.landingCount.trim()) return null
     if (!hasAirport) return 'Airport is required.'
     if (!hasCount)   return 'Landing count must be at least 1.'
+    if (parseLandingFeeInput(row.unitPrice) == null) return 'Enter a landing fee between $0 and $1,000.'
     return null
   })
   const hasIncompleteLandingRows = landingRowErrors.some(Boolean)
 
   const validLandingCharges = landingRows
-    .filter((row) => row.airportId && Number.isInteger(Number(row.landingCount)) && Number(row.landingCount) > 0)
-    .map((row) => ({ airportId: row.airportId, landingCount: Number(row.landingCount) }))
+    .filter((row) =>
+      row.airportId &&
+      Number.isInteger(Number(row.landingCount)) && Number(row.landingCount) > 0 &&
+      parseLandingFeeInput(row.unitPrice) != null,
+    )
+    .map((row) => ({
+      airportId: row.airportId,
+      landingCount: Number(row.landingCount),
+      unitAmountCents: parseLandingFeeInput(row.unitPrice)!,
+    }))
 
   const landingSubtotalCents = validLandingCharges.reduce(
-    (sum, row) => sum + LANDING_FEE_CENTS * row.landingCount,
+    (sum, row) => sum + row.unitAmountCents * row.landingCount,
     0,
   )
   const finalVdoHours = billedVdoHours ?? vdoReading ?? 0
@@ -485,8 +508,9 @@ export default function AdminStandardBillingPanel({
               {landingRows.map((row, index) => {
                 const rowError = landingRowErrors[index]
                 const count = Number(row.landingCount)
-                const rowTotal = row.airportId && Number.isInteger(count) && count > 0
-                  ? LANDING_FEE_CENTS * count
+                const unitCents = parseLandingFeeInput(row.unitPrice)
+                const rowTotal = row.airportId && Number.isInteger(count) && count > 0 && unitCents != null
+                  ? unitCents * count
                   : 0
 
                 return (
@@ -502,8 +526,27 @@ export default function AdminStandardBillingPanel({
                           className="w-full"
                         />
                       </div>
-                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                        <div className="flex items-center gap-1.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap sm:justify-end sm:shrink-0">
+                        <label className="flex min-w-[120px] flex-1 items-center gap-1.5 sm:flex-none" title="Fee per landing (pre-filled from the airport, editable)">
+                          <span className="text-[11px] text-[var(--admin-text-muted)] sm:hidden font-medium">Fee:</span>
+                          <span className="flex min-w-0 flex-1 items-center bg-white border border-[var(--admin-border)] rounded-lg px-2 min-h-[38px] focus-within:border-[rgba(26,79,214,0.35)] sm:flex-none">
+                            <span className="text-xs text-[var(--admin-text-muted)]">$</span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              max="1000"
+                              step="0.01"
+                              value={row.unitPrice}
+                              onChange={(e) => handleLandingChange(row.id, 'unitPrice', e.target.value)}
+                              disabled={submitState !== 'idle'}
+                              aria-label="Fee per landing"
+                              className="w-full min-w-0 border-0 bg-transparent px-1 py-2 text-right text-sm text-[var(--admin-text)] focus:outline-none sm:w-16"
+                            />
+                          </span>
+                        </label>
+                        <span className="hidden text-xs text-[var(--admin-text-muted)] sm:inline">×</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
                           <span className="text-[11px] text-[var(--admin-text-muted)] sm:hidden font-medium">Qty:</span>
                           <input
                             type="number"
@@ -515,6 +558,7 @@ export default function AdminStandardBillingPanel({
                             className="w-14 sm:w-16 bg-white border border-[var(--admin-border)] rounded-lg px-2 py-2 text-sm text-[var(--admin-text)] text-center focus:outline-none focus:border-[rgba(26,79,214,0.35)] min-h-[38px]"
                           />
                         </div>
+                        <div className="ml-auto flex shrink-0 items-center gap-2">
                         <div className="text-right text-xs sm:text-sm font-mono text-[var(--admin-text-muted)] min-w-[55px]">
                           {rowTotal > 0 ? `$${(rowTotal / 100).toFixed(2)}` : '—'}
                         </div>
@@ -527,6 +571,7 @@ export default function AdminStandardBillingPanel({
                         >
                           <span className="material-symbols-outlined text-[18px]">remove_circle</span>
                         </button>
+                        </div>
                       </div>
                     </div>
                     {rowError && (
@@ -632,7 +677,7 @@ export default function AdminStandardBillingPanel({
                 )}
                 {landingSubtotalCents > 0 && (
                   <div className="flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
-                    <span className="text-xs sm:text-sm text-[var(--admin-text-muted)]">Landing charges ({validLandingCharges.reduce((sum, row) => sum + row.landingCount, 0)} x ${(LANDING_FEE_CENTS / 100).toFixed(2)})</span>
+                    <span className="text-xs sm:text-sm text-[var(--admin-text-muted)]">Landing charges ({validLandingCharges.reduce((sum, row) => sum + row.landingCount, 0)} landing{validLandingCharges.reduce((sum, row) => sum + row.landingCount, 0) === 1 ? '' : 's'})</span>
                     <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
                     <span className="text-xs sm:text-sm font-mono tabular-nums text-[var(--admin-text)] font-semibold sm:font-normal">
                       ${(landingSubtotalCents / 100).toFixed(2)}

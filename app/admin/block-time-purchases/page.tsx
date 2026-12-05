@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { blockTimeTransferReference } from '@/lib/payments/block-time-bank-transfer'
+import ReceiptQuickReview from './ReceiptQuickReview'
 
 export const metadata = { title: 'Block Time Purchases | Admin' }
 export const dynamic = 'force-dynamic'
@@ -55,7 +56,7 @@ export default async function AdminBlockTimePurchasesPage() {
   const { data: rows } = await supabase
     .from('block_time_bank_transfer_submissions')
     .select(`
-      id, purchase_id, customer_id, status, submitted_at, reviewed_at, kind, topup_hours, topup_amount,
+      id, purchase_id, customer_id, status, submitted_at, reviewed_at, kind, topup_hours, topup_amount, reference,
       purchase:pilot_block_time_purchases ( status, hours_purchased, amount_paid, purchased_at, package:block_time_packages ( name ) )
     `)
     .order('submitted_at', { ascending: false })
@@ -150,14 +151,16 @@ export default async function AdminBlockTimePurchasesPage() {
                   : `${Number(purchase?.hours_purchased ?? 0)}h`}
               </span>
               <span className="rounded-md bg-[#f1f5f9] px-2 py-0.5 font-mono font-semibold text-[#334155]">
-                {blockTimeTransferReference(customer?.full_name, r.purchase_id, purchase?.purchased_at)}
+                {r.reference || blockTimeTransferReference(customer?.full_name, r.purchase_id, purchase?.purchased_at)}
               </span>
               <span className="text-[#94a3b8]">· {sydney(r.submitted_at)}</span>
             </div>
           </div>
         </div>
 
-        <div className="pointer-events-none relative z-10 flex items-center justify-between gap-4 border-t border-[#eef2f7] pt-3 sm:min-w-[260px] sm:justify-end sm:border-0 sm:pt-0">
+        <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-[#eef2f7] pt-3 sm:min-w-[260px] sm:flex-nowrap sm:justify-end sm:gap-4 sm:border-0 sm:pt-0">
+          {/* Quick look at the receipt + approve, without opening the detail page. */}
+          <ReceiptQuickReview submissionId={r.id} />
           <p className="text-xl font-bold tabular-nums text-[#0f2747]">
             {aud(Number(r.kind === 'topup' ? r.topup_amount ?? 0 : purchase?.amount_paid ?? 0))}
           </p>
@@ -175,7 +178,7 @@ export default async function AdminBlockTimePurchasesPage() {
 
   return (
     <>
-      <div className="mx-auto max-w-[1100px] space-y-7 px-4 py-6 sm:px-6 md:px-10 md:py-9">
+      <div className="mx-auto max-w-[1100px] space-y-7 px-4 pb-8 pt-16 sm:px-6 sm:pt-20 md:px-10 lg:py-9">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#152d5a] text-white shadow-[0_10px_24px_rgba(21,45,90,0.3)]">

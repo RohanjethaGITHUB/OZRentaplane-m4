@@ -240,8 +240,8 @@ export async function generateCheckoutBookingInvoicePdf(params: {
     const apName = ap?.name || 'Airport'
     const apCode = ap?.icao_code ? `${ap.icao_code} — ` : ''
     const count = Number(charge.landing_count || 1)
-    const unit = Number(charge.unit_amount_cents || 2895) / 100
-    const total = Number(charge.total_amount_cents || (unit * 100 * count)) / 100
+    const unit = Number(charge.unit_amount_cents ?? 2895) / 100
+    const total = Number(charge.total_amount_cents ?? Math.round(unit * 100 * count)) / 100
 
     totalLandingsCount += count
 

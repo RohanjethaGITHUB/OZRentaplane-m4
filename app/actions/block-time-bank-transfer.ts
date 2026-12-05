@@ -347,6 +347,56 @@ export async function adminApproveBlockTimeBankTransfer(submissionId: string) {
   return { success: true }
 }
 
+/**
+ * Admin quick view of a bank transfer receipt (Block Time Purchases list).
+ * Returns a short-lived signed URL for the private receipt file plus what the
+ * admin needs to check the transfer.
+ */
+export async function getBlockTimeReceiptPreview(submissionId: string) {
+  await requireAdmin()
+  const admin = createAdminClient()
+
+  const { data: sub } = await admin
+    .from('block_time_bank_transfer_submissions')
+    .select(`
+      id, purchase_id, customer_id, status, reference, receipt_storage_path, submitted_at, admin_note,
+      kind, topup_hours, topup_amount,
+      purchase:pilot_block_time_purchases ( status, hours_purchased, amount_paid, purchased_at, package:block_time_packages ( name ) )
+    `)
+    .eq('id', submissionId)
+    .maybeSingle()
+  if (!sub) throw new Error('Receipt not found.')
+
+  const [{ data: signed }, { data: profile }] = await Promise.all([
+    admin.storage.from('bank_transfer_receipts').createSignedUrl(sub.receipt_storage_path, 600),
+    admin.from('profiles').select('full_name, email').eq('id', sub.customer_id).maybeSingle(),
+  ])
+
+  const purchase = one(sub.purchase as any) as
+    | { status: string; hours_purchased: number; amount_paid: number; purchased_at: string; package: unknown }
+    | null
+  const packageName = (one((purchase?.package ?? null) as any) as { name?: string } | null)?.name ?? 'Block Time'
+  const isTopup = sub.kind === 'topup'
+
+  return {
+    submissionId: sub.id as string,
+    purchaseId: sub.purchase_id as string,
+    status: sub.status as string,
+    isTopup,
+    customerName: profile?.full_name?.trim() || profile?.email || 'Customer',
+    packageName,
+    hours: isTopup ? Number(sub.topup_hours ?? 0) : Number(purchase?.hours_purchased ?? 0),
+    amount: isTopup ? Number(sub.topup_amount ?? 0) : Number(purchase?.amount_paid ?? 0),
+    reference:
+      (sub.reference as string | null) ||
+      blockTimeTransferReference(profile?.full_name, sub.purchase_id, purchase?.purchased_at),
+    submittedAt: sub.submitted_at as string,
+    adminNote: (sub.admin_note as string | null) ?? null,
+    signedUrl: signed?.signedUrl ?? null,
+    isPdf: String(sub.receipt_storage_path).toLowerCase().endsWith('.pdf'),
+  }
+}
+
 // ─── Customer: top up an active package by bank transfer ─────────────────────
 
 type TopupEligibility = {

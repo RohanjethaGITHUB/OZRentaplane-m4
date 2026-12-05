@@ -67,6 +67,7 @@ import { createFlightRecordForBooking } from '@/lib/booking/flight-record-submis
 import { calculatePostFlightCharges } from '@/lib/booking/live-booking-calculator'
 import { sydneyInputToUTC, todaySydneyDateKey } from '@/lib/utils/sydney-time'
 import { PAYF_RATE_PER_HOUR } from '@/lib/pricing-constants'
+import { toLandingChargesJson, validateLandingUnitCents, type AdminLandingCharge } from '@/lib/booking/landing-fee'
 import { createPerfLogger } from '@/lib/perf/timing'
 import { CHECKOUT_BLOCKING_DOCUMENT_TYPES } from '@/lib/checkout-document-gate'
 import {
@@ -1964,7 +1965,7 @@ export async function markCheckoutOutcome(input: {
   adminNote?:           string
   readings:             TotalOnlyReadings
   checkoutRatePerHour?: number   // admin-entered hourly rate in dollars (default 290)
-  landingCharges?:      { airportId: string; landingCount: number }[]
+  landingCharges?:      AdminLandingCharge[]
   // Waiver path (non-cleared outcomes only)
   paymentWaived?:       boolean
   waiverReason?:        string
@@ -2084,11 +2085,7 @@ export async function markCheckoutOutcome(input: {
   // ── Build landing charges JSON ────────────────────────────────────────────
   // After the above validation, the only rows reaching this filter are
   // fully valid (both airport and count present) or fully empty (both absent).
-  const landingChargesJson = input.landingCharges
-        ? input.landingCharges
-            .filter(lc => lc.airportId && lc.landingCount > 0)
-            .map(lc => ({ airport_id: lc.airportId, landing_count: lc.landingCount }))
-        : []
+  const landingChargesJson = toLandingChargesJson(input.landingCharges ?? [])
 
   // ── Single atomic RPC ─────────────────────────────────────────────────────
   // VDO reading is passed to the RPC; all billing is calculated server-side.
@@ -4168,7 +4165,7 @@ export async function adminRejectStandardBankTransfer(
 export async function finaliseStandardBookingInvoice(input: {
   bookingId: string
   ratePerHour: number
-  landingCharges?: { airportId: string; landingCount: number }[]
+  landingCharges?: AdminLandingCharge[]
   adminNotes?: string
   readings: TotalOnlyReadings
   submissionMode?: 'send_invoice' | 'mark_paid' | 'waived'
@@ -4355,12 +4352,8 @@ export async function finaliseStandardBookingInvoice(input: {
   if (billingMode === 'block_time') {
     let landingFeesTotal = 0
     const landingCharges = input.landingCharges ?? []
-    const landingChargesJson = landingCharges.length
-      ? JSON.stringify(landingCharges.map((lc) => ({
-          airport_id: lc.airportId,
-          landing_count: lc.landingCount,
-        })))
-      : null
+    // Array (not a JSON string): the fallback RPC reads it as a jsonb array.
+    const landingChargesJson = landingCharges.length ? toLandingChargesJson(landingCharges) : null
     if (landingCharges.length > 0) {
       const airportIds = Array.from(new Set(landingCharges.map((row) => row.airportId)))
       const { data: airports, error: airportsErr } = await supabase
@@ -4383,7 +4376,8 @@ export async function finaliseStandardBookingInvoice(input: {
         if (!airport.is_active) {
           throw new Error(`Airport is not active: ${row.airportId}`)
         }
-        const unitAmountCents = Number(airport.default_landing_fee_cents)
+        // Admin-entered fee per landing, else the airport default.
+        const unitAmountCents = validateLandingUnitCents(row.unitAmountCents) ?? Number(airport.default_landing_fee_cents)
         if (!Number.isFinite(unitAmountCents)) {
           throw new Error(`Invalid landing fee for airport: ${row.airportId}`)
         }
@@ -4977,9 +4971,7 @@ export async function finaliseStandardBookingInvoice(input: {
   } else {
 
   const rateCents = Math.round(input.ratePerHour * 100)
-  const landingChargesJson = (input.landingCharges ?? [])
-    .filter(lc => lc.airportId && lc.landingCount > 0)
-    .map(lc => ({ airport_id: lc.airportId, landing_count: lc.landingCount }))
+  const landingChargesJson = toLandingChargesJson(input.landingCharges ?? [])
 
   const { data: rpcRows, error: rpcErr } = await supabase.rpc(
     'finalise_standard_booking_invoice_atomic',
@@ -5345,7 +5337,7 @@ export async function adminSubmitFlightRecord(input: {
   bookingId: string
   date: string                     // YYYY-MM-DD flight date
   ratePerHour: number
-  landingCharges?: { airportId: string; landingCount: number }[]
+  landingCharges?: AdminLandingCharge[]
   adminNotes?: string
   readings: TotalOnlyReadings
   submissionMode?: 'send_invoice' | 'mark_paid' | 'waived'

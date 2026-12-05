@@ -222,8 +222,8 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
       for (const row of standardLandings) {
         const apt = Array.isArray(row.airports) ? row.airports[0] : row.airports
         const count = Number(row.landing_count) || 0
-        const unitFee = Number(row.unit_amount_cents) || apt?.default_landing_fee_cents || 2895
-        const totalFee = Number(row.total_amount_cents) || count * unitFee
+        const unitFee = row.unit_amount_cents != null ? Number(row.unit_amount_cents) : (apt?.default_landing_fee_cents ?? 2895)
+        const totalFee = row.total_amount_cents != null ? Number(row.total_amount_cents) : count * unitFee
         landingItems.push({
           airportName: apt?.name || 'Bankstown Airport',
           icaoCode: apt?.icao_code || 'YSBK',
@@ -255,8 +255,8 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
       for (const row of checkoutLandings) {
         const apt = Array.isArray(row.airports) ? row.airports[0] : row.airports
         const count = Number(row.landing_count) || 0
-        const unitFee = Number(row.unit_amount_cents) || apt?.default_landing_fee_cents || 2890
-        const totalFee = Number(row.total_amount_cents) || count * unitFee
+        const unitFee = row.unit_amount_cents != null ? Number(row.unit_amount_cents) : (apt?.default_landing_fee_cents ?? 2895)
+        const totalFee = row.total_amount_cents != null ? Number(row.total_amount_cents) : count * unitFee
         landingItems.push({
           airportName: apt?.name || 'Bankstown Airport',
           icaoCode: apt?.icao_code || 'YSBK',

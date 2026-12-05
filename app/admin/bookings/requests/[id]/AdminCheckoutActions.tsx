@@ -17,6 +17,11 @@ import { CHECKOUT_RATE_PER_HOUR } from '@/lib/pricing-constants'
 import ConfirmModal from '@/components/ui/ConfirmModal'
 import { LoadingButtonContent } from '@/components/ui/Spinner'
 import AirportSelect from '@/components/ui/AirportSelect'
+import {
+  airportDefaultFeeCents,
+  formatLandingFeeInput,
+  parseLandingFeeInput,
+} from '@/lib/booking/landing-fee'
 
 type CheckoutStatus =
   | 'checkout_confirmed'
@@ -33,6 +38,8 @@ type LandingChargeRow = {
   id: number
   airportId: string
   landingCount: string
+  /** Fee per landing in dollars, pre-filled from the airport, editable. */
+  unitPrice: string
 }
 
 type Props = {
@@ -115,7 +122,6 @@ const OUTCOMES: {
   },
 ]
 
-const LANDING_FEE_CENTS = 2895
 let rowIdCounter = 0
 
 function getNum(value: string): number | null {
@@ -179,15 +185,33 @@ export default function AdminCheckoutActions({
   }
 
   function addLandingRow() {
-    setLandingRows(prev => [...prev, { id: Date.now() + Math.random(), airportId: defaultAirportId, landingCount: '1' }])
+    setLandingRows(prev => [...prev, newLandingRow(defaultAirportId)])
   }
 
   function removeLandingRow(id: number) {
     setLandingRows(prev => prev.filter(row => row.id !== id))
   }
 
-  function handleLandingChange(id: number, field: 'airportId' | 'landingCount', value: string) {
-    setLandingRows(prev => prev.map(row => (row.id === id ? { ...row, [field]: value } : row)))
+  function newLandingRow(airportId: string): LandingChargeRow {
+    return {
+      id: Date.now() + Math.random(),
+      airportId,
+      landingCount: '1',
+      unitPrice: formatLandingFeeInput(airportDefaultFeeCents(airports, airportId)),
+    }
+  }
+
+  function handleLandingChange(id: number, field: 'airportId' | 'landingCount' | 'unitPrice', value: string) {
+    setLandingRows(prev => prev.map(row => {
+      if (row.id !== id) return row
+      // Picking a different airport re-fills that airport's default fee.
+      if (field === 'airportId') {
+        return { ...row, airportId: value, unitPrice: formatLandingFeeInput(airportDefaultFeeCents(airports, value)) }
+      }
+      return { ...row, [field]: value }
+    }))
+    // amounts change — drop any half-filled manual payment amount
+    setManualAmount('')
   }
 
   const defaultAirportId = (() => {
@@ -213,7 +237,7 @@ export default function AdminCheckoutActions({
     setPromoLandingMode('free')
     setDeductBlockTime(false)
     setError(null)
-    setLandingRows([{ id: Date.now(), airportId: defaultAirportId, landingCount: '1' }])
+    setLandingRows([newLandingRow(defaultAirportId)])
   }
 
   function resetOutcomeForm() {
@@ -244,12 +268,21 @@ export default function AdminCheckoutActions({
     if (!hasAirport && !hasCount) return 'Select an airport and enter a valid landing count (≥ 1).'
     if (!hasAirport) return 'Airport is required.'
     if (!hasCount)   return 'Landing count must be at least 1.'
+    if (parseLandingFeeInput(row.unitPrice) == null) return 'Enter a landing fee between $0 and $1,000.'
     return null
   })
   const hasIncompleteLandingRows = landingRowErrors.some(Boolean)
   const validLandingCharges = landingRows
-    .filter(row => row.airportId && Number.isInteger(Number(row.landingCount)) && Number(row.landingCount) > 0)
-    .map(row => ({ airportId: row.airportId, landingCount: Number(row.landingCount) }))
+    .filter(row =>
+      row.airportId &&
+      Number.isInteger(Number(row.landingCount)) && Number(row.landingCount) > 0 &&
+      parseLandingFeeInput(row.unitPrice) != null,
+    )
+    .map(row => ({
+      airportId: row.airportId,
+      landingCount: Number(row.landingCount),
+      unitAmountCents: parseLandingFeeInput(row.unitPrice)!,
+    }))
   const hasValidLandingRow = validLandingCharges.length > 0
 
   const vdoTotal   = getNum(readings.vdo_total)
@@ -281,7 +314,7 @@ export default function AdminCheckoutActions({
   const billableHours       = vdoReading != null ? Math.max(0, Math.round((vdoReading - hoursFromPackage) * 100) / 100) : null
   const shortfallHours      = deductActive ? (billableHours ?? 0) : 0
   const vdoBaseCents        = !paymentWaived && validHourlyRate && billableHours != null ? Math.round(billableHours * Math.round(hourlyRateNum * 100)) : 0
-  const landingSubtotalCents = validLandingCharges.reduce((sum, row) => sum + LANDING_FEE_CENTS * row.landingCount, 0)
+  const landingSubtotalCents = validLandingCharges.reduce((sum, row) => sum + row.unitAmountCents * row.landingCount, 0)
   // Black Friday free checkout applies (pilot has a credit, admin did not waive
   // or choose to charge normally). Hire is always free; landing fees per admin.
   // Not used when the flight time is paid from block time instead.
@@ -535,52 +568,14 @@ export default function AdminCheckoutActions({
         </div>
 
         {blockTimePackage && !paymentWaived && (
-          <div className={`mt-4 rounded-xl border p-3.5 sm:p-4 ${deductBlockTime ? 'border-sky-300 bg-sky-50' : 'border-[#152d5a]/10 bg-[#f7f9fc]'}`}>
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={deductBlockTime}
-                onChange={(e) => {
-                  setDeductBlockTime(e.target.checked)
-                  // amounts change — drop any half-filled manual payment
-                  setShowManualPaymentFields(false)
-                  setManualAmount('')
-                  setSubmissionConfirmation(null)
-                }}
-                disabled={isPending}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300"
-              />
-              <span className="flex-1">
-                <span className="block text-sm font-semibold text-[#152d5a]">Deduct flight time from block-time package</span>
-                <span className="mt-0.5 block text-sm leading-relaxed text-[#4b6390]">
-                  {blockTimePackage.packageName} · {packageHoursBefore.toFixed(1)}h remaining. The VDO hours come out of the
-                  package and the customer is only invoiced for the landing fees.
-                </span>
-              </span>
-            </label>
-
-            {deductBlockTime && (
-              <div className="mt-3 space-y-2">
-                <div className="flex items-center justify-between rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm">
-                  <span className="text-[#4b6390]">Package balance</span>
-                  <span className="font-semibold tabular-nums text-[#152d5a]">
-                    {packageHoursBefore.toFixed(1)}h → {vdoReading != null && vdoReading > 0 ? `${packageHoursAfter.toFixed(1)}h` : '—'}
-                  </span>
-                </div>
-                {shortfallHours > 0 && (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
-                    The package only has {packageHoursBefore.toFixed(1)}h. {hoursFromPackage.toFixed(1)}h is taken from the package and the
-                    remaining {shortfallHours.toFixed(1)}h is charged at the hourly rate below.
-                  </p>
-                )}
-                {hasFreeCheckoutCredit && (
-                  <p className="text-xs leading-relaxed text-[#4b6390]">
-                    The pilot&apos;s Black Friday free checkout is not used and stays available for a later checkout.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+          <p className="mt-4 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-3 text-sm leading-relaxed text-[#152d5a]">
+            <span className="material-symbols-outlined text-[18px] text-sky-700">schedule</span>
+            <span>
+              This pilot has <span className="font-semibold">{packageHoursBefore.toFixed(1)}h of block time</span>{' '}
+              ({blockTimePackage.packageName}). You can use it for this flight in{' '}
+              <span className="font-semibold">Finalise charges</span> below.
+            </span>
+          </p>
         )}
 
         {hasFreeCheckoutCredit && !paymentWaived && !deductActive && (
@@ -761,7 +756,7 @@ export default function AdminCheckoutActions({
                     </div>
                     <p className="mt-1.5 text-xs text-gray-400">
                       {deductActive
-                        ? 'Only charged for hours the block-time package cannot cover'
+                        ? 'Only used if the block time runs out'
                         : 'Applied to VDO duration for hire cost'}
                     </p>
                   </div>
@@ -774,12 +769,13 @@ export default function AdminCheckoutActions({
                         Add airport
                       </button>
                     </div>
-                    <p className="mb-2.5 text-xs text-gray-400">$28.95 per landing — add each airport visited</p>
+                    <p className="mb-2.5 text-xs text-gray-400">Fee per landing is pre-filled from the airport — change it if needed. Add each airport visited.</p>
                     <div>
                       {landingRows.map((row, index) => {
                         const rowError = landingRowErrors[index]
                         const count    = Number(row.landingCount)
-                        const rowTotal = row.airportId && Number.isInteger(count) && count > 0 ? LANDING_FEE_CENTS * count : 0
+                        const unitCents = parseLandingFeeInput(row.unitPrice)
+                        const rowTotal = row.airportId && Number.isInteger(count) && count > 0 && unitCents != null ? unitCents * count : 0
                         return (
                           <div key={row.id} className="mb-2.5 rounded-lg border border-gray-100 bg-gray-50/70 p-2 sm:border-0 sm:bg-transparent sm:p-0 sm:mb-2">
                             <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
@@ -793,8 +789,27 @@ export default function AdminCheckoutActions({
                                   className="w-full"
                                 />
                               </div>
-                              <div className="flex items-center justify-between gap-1 sm:justify-end sm:gap-2">
-                                <div className="flex items-center gap-1">
+                              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap sm:justify-end">
+                                <label className="flex min-w-[120px] flex-1 items-center gap-1 sm:flex-none" title="Fee per landing (pre-filled from the airport, editable)">
+                                  <span className="text-[11px] text-gray-500 sm:hidden">Fee:</span>
+                                  <span className="flex min-w-0 flex-1 items-center rounded-lg border border-gray-200 bg-white px-1.5 focus-within:border-[#152d5a]/40 sm:flex-none">
+                                    <span className="text-xs text-gray-400">$</span>
+                                    <input
+                                      type="number"
+                                      inputMode="decimal"
+                                      min="0"
+                                      max="1000"
+                                      step="0.01"
+                                      value={row.unitPrice}
+                                      onChange={e => handleLandingChange(row.id, 'unitPrice', e.target.value)}
+                                      disabled={isPending}
+                                      aria-label="Fee per landing"
+                                      className="w-full min-w-0 border-0 bg-transparent px-1 py-1.5 text-right text-xs sm:w-16 sm:text-sm text-gray-900 focus:outline-none"
+                                    />
+                                  </span>
+                                </label>
+                                <span className="hidden text-xs text-gray-400 sm:inline">×</span>
+                                <div className="flex shrink-0 items-center gap-1">
                                   <span className="text-[11px] text-gray-500 sm:hidden">Qty:</span>
                                   <input
                                     type="number"
@@ -806,6 +821,7 @@ export default function AdminCheckoutActions({
                                     className="w-12 rounded-lg border border-gray-200 bg-white px-1.5 py-1.5 text-center text-xs sm:text-sm text-gray-900 focus:outline-none focus:border-[#152d5a]/40"
                                   />
                                 </div>
+                                <div className="ml-auto flex shrink-0 items-center gap-2">
                                 <div className="text-right text-xs sm:text-sm font-medium text-gray-700 tabular-nums min-w-[50px]">
                                   {rowTotal > 0 ? `$${(rowTotal / 100).toFixed(2)}` : '—'}
                                 </div>
@@ -818,6 +834,7 @@ export default function AdminCheckoutActions({
                                 >
                                   <span className="material-symbols-outlined text-[13px] sm:text-[14px]">remove</span>
                                 </button>
+                                </div>
                               </div>
                             </div>
                             {rowError && <p className="mt-1 text-xs text-rose-700">{rowError}</p>}
@@ -836,7 +853,7 @@ export default function AdminCheckoutActions({
                   </div>
                   {deductActive && (
                     <div className="flex items-baseline justify-between gap-2 py-1.5">
-                      <span className="text-xs sm:text-sm text-sky-700">Paid from block time</span>
+                      <span className="text-xs sm:text-sm text-sky-700">Block time hours used</span>
                       <span className="text-xs sm:text-sm font-medium text-sky-700 tabular-nums flex-shrink-0">{vdoReading != null ? `${hoursFromPackage.toFixed(1)} h` : '—'}</span>
                     </div>
                   )}
@@ -872,6 +889,98 @@ export default function AdminCheckoutActions({
                   <p className="mt-2 text-right text-[11px] text-gray-400">Final amount may vary based on airport selection.</p>
                 </div>
               </div>
+
+              {/* ── Pay flight time from block time (next to the billing, no scrolling) ── */}
+              {blockTimePackage && !paymentWaived && (
+                <div className="border-t border-gray-200 px-3.5 py-4 sm:px-5">
+                  <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors ${deductBlockTime ? 'border-sky-400 bg-sky-50' : 'border-gray-200 bg-white hover:border-sky-300'}`}>
+                    <input
+                      type="checkbox"
+                      checked={deductBlockTime}
+                      onChange={(e) => {
+                        setDeductBlockTime(e.target.checked)
+                        // amounts change — drop any half-filled manual payment
+                        setShowManualPaymentFields(false)
+                        setManualAmount('')
+                        setSubmissionConfirmation(null)
+                      }}
+                      disabled={isPending}
+                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-[#152d5a]">
+                        Use block time hours for this flight
+                      </span>
+                      <span className="mt-0.5 block text-sm leading-relaxed text-[#4b6390]">
+                        {vdoReading != null && vdoReading > 0
+                          ? vdoReading > packageHoursBefore
+                            ? `All ${packageHoursBefore.toFixed(1)}h left in ${blockTimePackage.packageName} will be used. The other ${(vdoReading - packageHoursBefore).toFixed(1)}h is charged at the hourly rate.`
+                            : `${Math.min(vdoReading, packageHoursBefore).toFixed(1)}h will be taken from ${blockTimePackage.packageName} (${packageHoursBefore.toFixed(1)}h → ${Math.max(0, packageHoursBefore - vdoReading).toFixed(1)}h). The customer only pays the landing fees.`
+                          : `The VDO hours will be taken from ${blockTimePackage.packageName} (${packageHoursBefore.toFixed(1)}h left). The customer only pays the landing fees.`}
+                      </span>
+                      {deductBlockTime && hasFreeCheckoutCredit ? (
+                        <span className="mt-1 block text-xs leading-relaxed text-[#4b6390]">
+                          The pilot&apos;s Black Friday free checkout is not used and stays available for a later checkout.
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {/* ── What happens when you submit ── */}
+              {validHourlyRate && vdoReading != null && hasValidLandingRow && !hasIncompleteLandingRows && (
+                <div className="border-t border-gray-200 px-3.5 py-4 sm:px-5">
+                  <div className="rounded-xl border border-[#152d5a]/15 bg-[#f7f9fc] p-3.5 sm:p-4">
+                    <p className="text-[11px] font-bold uppercase tracking-widest text-[#4b6390]">What happens when you submit</p>
+                    <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-[#152d5a]">
+                      {paymentWaived ? (
+                        <li>• Payment is waived — no invoice is charged and the outcome takes effect straight away.</li>
+                      ) : (
+                        <>
+                          {deductActive ? (
+                            <li>
+                              • <span className="font-semibold">{hoursFromPackage.toFixed(1)}h</span> of block time used from {blockTimePackage?.packageName ?? 'the package'}{' '}
+                              (<span className="tabular-nums">{packageHoursBefore.toFixed(1)}h → {packageHoursAfter.toFixed(1)}h left</span>). No aircraft hire charged.
+                            </li>
+                          ) : promoActive ? (
+                            <li>• The checkout flight is covered by the Black Friday free checkout.</li>
+                          ) : (
+                            <li>
+                              • Aircraft hire: {vdoReading.toFixed(1)}h × {money(Math.round(hourlyRateNum * 100))}/h ={' '}
+                              <span className="font-semibold tabular-nums">{money(vdoBaseCents)}</span>
+                            </li>
+                          )}
+                          {deductActive && shortfallHours > 0 ? (
+                            <li className="text-amber-800">
+                              • The package only covers {hoursFromPackage.toFixed(1)}h — the other {shortfallHours.toFixed(1)}h is charged at{' '}
+                              {money(Math.round(hourlyRateNum * 100))}/h = <span className="font-semibold tabular-nums">{money(vdoBaseCents)}</span>
+                            </li>
+                          ) : null}
+                          <li>
+                            • Landing fees{promoActive && !promoChargesLanding ? ' (covered by the free checkout)' : ''}:{' '}
+                            {validLandingCharges
+                              .map((row) => {
+                                const ap = airports.find((a) => a.id === row.airportId)
+                                return `${ap?.icao_code ?? 'Airport'} ${row.landingCount} × ${money(row.unitAmountCents)}`
+                              })
+                              .join(' + ')}{' '}
+                            = <span className="font-semibold tabular-nums">{money(landingSubtotalCents)}</span>
+                          </li>
+                          {creditApplicable > 0 ? (
+                            <li>• {money(creditApplicable)} of the customer&apos;s account credit is used.</li>
+                          ) : null}
+                          <li className="pt-1 font-semibold">
+                            {estimatedAmountDue > 0
+                              ? `• Invoice sent to the customer: ${money(estimatedAmountDue)}${deductActive || promoChargesLanding ? ' (landing fees only)' : ''}. Use "Already Paid" below if they have paid in person.`
+                              : '• Nothing left to pay — the checkout completes and the outcome takes effect straight away.'}
+                          </li>
+                        </>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+              )}
 
               {!paymentWaived && showManualPaymentFields && (
                 <div className="mt-4 rounded-xl border border-[#152d5a]/10 bg-white p-4 space-y-3">
