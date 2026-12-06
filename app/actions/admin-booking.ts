@@ -1981,6 +1981,9 @@ export async function markCheckoutOutcome(input: {
   // hours the package could not cover at checkoutRatePerHour. Not allowed with
   // paymentWaived; replaces the promotion free checkout for this booking.
   deductBlockTime?: boolean
+  // How many of the VDO hours come from the package (migration 128). The rest
+  // is invoiced at checkoutRatePerHour. Omitted = as many as the package covers.
+  blockTimeHours?: number
   // Mark-paid path: settle the checkout invoice in the same action so the
   // outcome and the settlement cannot be split by a client-side failure.
   manualPayment?: {
@@ -2011,6 +2014,21 @@ export async function markCheckoutOutcome(input: {
     }
   }
   const deductBlockTime = input.deductBlockTime === true
+  let blockTimeHours: number | null = null
+  if (input.blockTimeHours != null) {
+    if (!deductBlockTime) {
+      throw new Error('VALIDATION: Block time hours were given but "Use block time hours" is not ticked.')
+    }
+    const hours = Math.round(Number(input.blockTimeHours) * 100) / 100
+    if (!Number.isFinite(hours) || hours <= 0) {
+      throw new Error('VALIDATION: Block time hours must be more than 0.')
+    }
+    if (input.readings?.vdo_total != null && hours > Number(input.readings.vdo_total) + 1e-9) {
+      throw new Error(`VALIDATION: Block time hours (${hours}h) cannot be more than the VDO total (${input.readings.vdo_total}h).`)
+    }
+    // The package balance is checked inside the RPC under a row lock.
+    blockTimeHours = hours
+  }
 
   // ── Hourly rate validation — always required (waiver path also stores the rate for audit) ──
   const ratePerHour = input.checkoutRatePerHour ?? 290
@@ -2105,6 +2123,8 @@ export async function markCheckoutOutcome(input: {
     p_checkout_rate_cents_per_hour: checkoutRateCents,
     // Only sent when used, so the normal path also works before migration 124.
     ...(deductBlockTime ? { p_deduct_block_time: true } : {}),
+    // Only sent when the admin chose a split (needs migration 128).
+    ...(deductBlockTime && blockTimeHours != null ? { p_block_time_hours: blockTimeHours } : {}),
   }
 
   console.log('[markCheckoutOutcome] calling RPC complete_checkout_outcome_atomic', rpcPayload)
@@ -2194,8 +2214,12 @@ export async function markCheckoutOutcome(input: {
   const isSettledByCredit    = finalBookingStatus === 'completed' && !input.paymentWaived
 
   // ── Status history ─────────────────────────────────────────────────────────
+  const invoicedFlightHours = blockTimeDeduction && vdoReading != null
+    ? Math.max(0, Math.round((Number(vdoReading) - blockTimeDeduction.deducted) * 100) / 100)
+    : 0
   const blockTimeSummary = blockTimeDeduction
-    ? `${blockTimeDeduction.deducted.toFixed(1)}h deducted from block time package, ${blockTimeDeduction.after.toFixed(1)}h remaining.`
+    ? `${blockTimeDeduction.deducted.toFixed(1)}h deducted from block time package, ${blockTimeDeduction.after.toFixed(1)}h remaining.` +
+      (invoicedFlightHours > 0 ? ` ${invoicedFlightHours.toFixed(1)}h invoiced at $${ratePerHour.toFixed(2)}/h.` : '')
     : null
   const historyNote = input.paymentWaived
     ? `Checkout outcome: ${input.outcome}. Payment waived. Reason: ${input.waiverReason ?? ''}`.trim()

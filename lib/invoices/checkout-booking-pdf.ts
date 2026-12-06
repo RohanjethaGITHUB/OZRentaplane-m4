@@ -215,7 +215,7 @@ export async function generateCheckoutBookingInvoicePdf(params: {
     const shortfallHours = roundToCents(Math.max(vdoHours - btDeducted!, 0))
     if (shortfallHours > 0 || baseFlightDollars > 0) {
       lineItems.push({
-        description: 'Checkout Flight Rental — hours not covered by block time package',
+        description: 'Checkout Flight Rental — hours charged at hourly rate (not from block time)',
         quantity: shortfallHours,
         unitPrice: hourlyRate,
         amount: baseFlightDollars,
