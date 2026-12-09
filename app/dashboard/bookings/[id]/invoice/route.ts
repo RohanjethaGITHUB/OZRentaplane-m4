@@ -205,6 +205,27 @@ export async function GET(request: Request, { params }: { params: { id: string }
         }
       })
 
+      // Admin discount (migration 130): line items are before the discount,
+      // invoice totals after it. Separate query, errors ignored.
+      if (formattedLineItems.length > 0) {
+        const { data: discountRows } = await supabase
+          .from('invoices')
+          .select('discount_amount, discount_reason')
+          .in('id', invoiceIds)
+          .gt('discount_amount', 0)
+        const rows = (discountRows ?? []) as Array<{ discount_amount: number | null; discount_reason: string | null }>
+        const discountTotal = Math.round(rows.reduce((sum, r) => sum + Number(r.discount_amount || 0), 0) * 100) / 100
+        if (discountTotal > 0) {
+          const reason = rows.map((r) => r.discount_reason).find(Boolean)
+          formattedLineItems.push({
+            description: `Discount${reason ? ` — ${reason}` : ''}`,
+            quantity: 1,
+            unitPrice: -discountTotal,
+            amount: -discountTotal,
+          })
+        }
+      }
+
       // Fallback if raw line items were not recorded
       if (formattedLineItems.length === 0) {
         if (landingInv) {

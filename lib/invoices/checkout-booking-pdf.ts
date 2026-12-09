@@ -73,7 +73,9 @@ export async function generateCheckoutBookingInvoicePdf(params: {
       customer_id,
       waiver_reason,
       block_time_hours_deducted,
-      block_time_hours_after
+      block_time_hours_after,
+      discount_cents,
+      discount_reason
     `)
 
   if (invoiceId) {
@@ -250,6 +252,18 @@ export async function generateCheckoutBookingInvoicePdf(params: {
       quantity: count,
       unitPrice: unit,
       amount: total,
+    })
+  }
+
+  // Admin discount (migration 129): a negative line so the items add up to the
+  // discounted total stored on the invoice.
+  const discountDollars = roundToCents(Number(chkInvoice.discount_cents ?? 0) / 100)
+  if (discountDollars > 0) {
+    lineItems.push({
+      description: `Discount${chkInvoice.discount_reason ? ` — ${chkInvoice.discount_reason}` : ''}`,
+      quantity: 1,
+      unitPrice: -discountDollars,
+      amount: -discountDollars,
     })
   }
 

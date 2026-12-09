@@ -20,6 +20,7 @@ import {
 } from '@/lib/aircraft-readings'
 import { LoadingButtonContent } from '@/components/ui/Spinner'
 import AirportSelect from '@/components/ui/AirportSelect'
+import StandardDiscountField, { parseDiscountInput } from './StandardDiscountField'
 import {
   airportDefaultFeeCents,
   formatLandingFeeInput,
@@ -97,6 +98,8 @@ export default function AdminSubmitFlightRecordPanel({
   const [manualPaymentMethod, setManualPaymentMethod] = useState<ManualSettlementMethod>('cash')
   const [waiverReason, setWaiverReason] = useState('')
   const [minimumVdoDecision, setMinimumVdoDecision] = useState<MinimumVdoDecision | ''>('')
+  const [discountInput, setDiscountInput] = useState('')
+  const [discountReason, setDiscountReason] = useState('')
   const [adminNotes, setAdminNotes] = useState('')
   const [landings, setLandings] = useState('')
   const [readings, setReadings] = useState<TotalOnlyFormValues>({
@@ -200,6 +203,19 @@ export default function AdminSubmitFlightRecordPanel({
   const blockTimeOverageHours = activeBlockTime && billedVdoInput > 0
     ? Math.max(billedVdoInput - activeBlockTime.hoursRemaining, 0)
     : 0
+  // What the customer pays before any discount: block time → overage +
+  // landing fees; PAYF → hire + landing fees.
+  const flightChargeCents = activeBlockTime
+    ? Math.round(blockTimeOverageHours * Math.round(activeBlockTime.ratePerHour * 100))
+    : (validHourlyRate ? Math.round(billedVdoInput * Math.round(effectiveRate * 100)) : 0)
+  const payableBeforeDiscountCents = flightChargeCents + landingSubtotalCents
+  const discountWaived = billingBranch.kind === 'waived'
+  const discountParse = discountWaived
+    ? { cents: 0, error: null }
+    : parseDiscountInput(discountInput, payableBeforeDiscountCents)
+  const discountError = discountParse.error
+  const discountCents = discountParse.cents
+  const payableAfterDiscountCents = payableBeforeDiscountCents - discountCents
 
   function handleSubmit() {
     if (readingsError) {
@@ -230,6 +246,10 @@ export default function AdminSubmitFlightRecordPanel({
       setError('Choose whether to bill the minimum or the actual hours before finalising.')
       return
     }
+    if (discountError) {
+      setError(discountError)
+      return
+    }
 
     setError(null)
     startTransition(async () => {
@@ -245,6 +265,8 @@ export default function AdminSubmitFlightRecordPanel({
           manualPaymentMethod: submissionMode === 'mark_paid' ? manualPaymentMethod : undefined,
           waiverReason:    billingBranch.kind === 'waived' ? waiverReason.trim() || undefined : undefined,
           minimumVdoDecision: minimumVdoDecision || undefined,
+          discountCents:  discountCents > 0 ? discountCents : undefined,
+          discountReason: discountCents > 0 ? (discountReason.trim() || undefined) : undefined,
         })
         if (successRedirectHref) {
           router.push(successRedirectHref)
@@ -539,6 +561,24 @@ export default function AdminSubmitFlightRecordPanel({
             </div>
 
             {totals && validHourlyRate && (
+              <StandardDiscountField
+                value={discountInput}
+                reason={discountReason}
+                onValueChange={setDiscountInput}
+                onReasonChange={setDiscountReason}
+                disabled={isPending}
+                waived={discountWaived}
+                error={discountError}
+                discountCents={discountCents}
+                payableBeforeCents={payableBeforeDiscountCents}
+                payableAfterCents={payableAfterDiscountCents}
+                helperText={activeBlockTime
+                  ? 'Taken off what the customer pays — landing fees first, then any overage. Block time hours are not changed. Shown on their invoice.'
+                  : 'Taken off the invoice total. Shown to the customer on their invoice and booking page.'}
+              />
+            )}
+
+            {totals && validHourlyRate && (
               <div className="space-y-3">
                 {activeBlockTime && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 leading-relaxed">
@@ -589,6 +629,24 @@ export default function AdminSubmitFlightRecordPanel({
                       <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
                       <span className="text-xs sm:text-sm font-mono tabular-nums text-[var(--admin-text)] font-semibold sm:font-normal">
                         ${(landingSubtotalCents / 100).toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                  {discountCents > 0 && (
+                    <div className="flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
+                      <span className="text-xs sm:text-sm text-emerald-700">Discount{discountReason.trim() ? ` (${discountReason.trim()})` : ''}</span>
+                      <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
+                      <span className="text-xs sm:text-sm font-mono tabular-nums text-emerald-700 font-semibold sm:font-normal">
+                        −${(discountCents / 100).toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                  {discountCents > 0 && (
+                    <div className="border-t border-[var(--admin-border)] pt-3 flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
+                      <span className="text-xs sm:text-sm font-semibold text-[var(--admin-text)]">Customer pays</span>
+                      <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
+                      <span className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#152d5a]">
+                        ${(payableAfterDiscountCents / 100).toFixed(2)}
                       </span>
                     </div>
                   )}

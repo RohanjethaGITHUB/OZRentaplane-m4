@@ -33,6 +33,8 @@ type Props = {
     checkout_final_amount_cents?: number | null
     block_time_hours_deducted?: number | null
     block_time_hours_after?: number | null
+    discount_cents?: number | null
+    discount_reason?: string | null
   } | null
   landingCharges?: Array<{
     airportLabel: string
@@ -300,13 +302,29 @@ export default function CheckoutPaymentCard({
             </div>
           )}
 
-          {/* Total sum calculation: flight + landing */}
+          {/* Discount given by the operations team (migration 129) */}
+          {(checkoutInvoice.discount_cents ?? 0) > 0 && (
+            <div className="flex items-start justify-between gap-3 border-t border-[#152d5a]/10 pt-2.5 text-emerald-700">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">Discount</p>
+                {checkoutInvoice.discount_reason ? (
+                  <p className="mt-0.5 text-[11px] sm:text-[12px] text-emerald-700/80 break-words">{checkoutInvoice.discount_reason}</p>
+                ) : null}
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="font-medium tabular-nums">−${money(checkoutInvoice.discount_cents ?? 0)}</p>
+              </div>
+            </div>
+          )}
+
+          {/* Total sum calculation: flight + landing − discount */}
           <div className="flex items-start justify-between gap-3 border-t border-[#152d5a]/10 pt-2.5 font-semibold text-[#152d5a]">
             <div className="min-w-0 flex-1">
               <p>Flight total</p>
               {flightChargeCents != null && effectiveLandingCents > 0 && (
                 <p className="mt-0.5 text-[11px] sm:text-[12px] font-medium tabular-nums text-[#4b6390]">
-                  ${money(flightChargeCents)} + ${money(effectiveLandingCents)} = ${subtotal}
+                  ${money(flightChargeCents)} + ${money(effectiveLandingCents)}
+                  {(checkoutInvoice.discount_cents ?? 0) > 0 ? ` − $${money(checkoutInvoice.discount_cents ?? 0)}` : ''} = ${subtotal}
                 </p>
               )}
             </div>

@@ -475,6 +475,24 @@ export async function generateStandardBookingInvoicePdf(params: {
     })
   }
 
+  // Admin discount (migration 130). Separate query, errors ignored, so PDFs
+  // still render if the column is not there yet.
+  const { data: discountRow } = await supabase
+    .from('booking_invoices')
+    .select('discount_cents, discount_reason')
+    .eq('id', invoice.id)
+    .maybeSingle()
+  const discountCents = Number(discountRow?.discount_cents ?? 0)
+  if (discountCents > 0) {
+    const discountDollars = roundToCents(discountCents / 100)
+    lineItems.push({
+      description: `Discount${discountRow?.discount_reason ? ` — ${discountRow.discount_reason}` : ''}`,
+      quantity: 1,
+      unitPrice: -discountDollars,
+      amount: -discountDollars,
+    })
+  }
+
   // Check if customer made a stripe payment (ledger or invoice)
   const { data: stripeLedger } = await supabase
     .from('customer_payment_ledger')

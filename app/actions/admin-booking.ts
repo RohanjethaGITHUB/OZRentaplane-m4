@@ -67,6 +67,7 @@ import { createFlightRecordForBooking } from '@/lib/booking/flight-record-submis
 import { calculatePostFlightCharges } from '@/lib/booking/live-booking-calculator'
 import { sydneyInputToUTC, todaySydneyDateKey } from '@/lib/utils/sydney-time'
 import { PAYF_RATE_PER_HOUR } from '@/lib/pricing-constants'
+import { gstPartsForTotal } from '@/lib/payments/block-time-bank-transfer'
 import { toLandingChargesJson, validateLandingUnitCents, type AdminLandingCharge } from '@/lib/booking/landing-fee'
 import { createPerfLogger } from '@/lib/perf/timing'
 import { CHECKOUT_BLOCKING_DOCUMENT_TYPES } from '@/lib/checkout-document-gate'
@@ -1984,6 +1985,11 @@ export async function markCheckoutOutcome(input: {
   // How many of the VDO hours come from the package (migration 128). The rest
   // is invoiced at checkoutRatePerHour. Omitted = as many as the package covers.
   blockTimeHours?: number
+  // Discount in cents taken off the invoice total (hire + landing fees)
+  // before account credit (migration 129). Not with paymentWaived; using it
+  // keeps the promotion free checkout credit for later.
+  discountCents?: number
+  discountReason?: string
   // Mark-paid path: settle the checkout invoice in the same action so the
   // outcome and the settlement cannot be split by a client-side failure.
   manualPayment?: {
@@ -2029,6 +2035,20 @@ export async function markCheckoutOutcome(input: {
     // The package balance is checked inside the RPC under a row lock.
     blockTimeHours = hours
   }
+
+  let discountCents = 0
+  if (input.discountCents != null && input.discountCents !== 0) {
+    if (!Number.isInteger(input.discountCents) || input.discountCents < 0) {
+      throw new Error('VALIDATION: Discount must be a positive amount in dollars and cents.')
+    }
+    if (input.paymentWaived) {
+      throw new Error('VALIDATION: A discount cannot be given when payment is waived.')
+    }
+    // "Not more than the invoice total" is checked in the RPC, which knows the
+    // final hire + landing amount.
+    discountCents = input.discountCents
+  }
+  const discountReason = discountCents > 0 ? (input.discountReason?.trim() || null) : null
 
   // ── Hourly rate validation — always required (waiver path also stores the rate for audit) ──
   const ratePerHour = input.checkoutRatePerHour ?? 290
@@ -2125,6 +2145,8 @@ export async function markCheckoutOutcome(input: {
     ...(deductBlockTime ? { p_deduct_block_time: true } : {}),
     // Only sent when the admin chose a split (needs migration 128).
     ...(deductBlockTime && blockTimeHours != null ? { p_block_time_hours: blockTimeHours } : {}),
+    // Only sent when a discount is given (needs migration 129).
+    ...(discountCents > 0 ? { p_discount_cents: discountCents, p_discount_reason: discountReason } : {}),
   }
 
   console.log('[markCheckoutOutcome] calling RPC complete_checkout_outcome_atomic', rpcPayload)
@@ -2179,7 +2201,8 @@ export async function markCheckoutOutcome(input: {
   // Landing fees still owed after the free checkout (charge-landing-fees option).
   let promoAmountDueCents = 0
   // A checkout paid from block time hours keeps the free checkout credit for later.
-  if (!input.paymentWaived && !input.skipPromoCredit && !deductBlockTime) {
+  // A discounted checkout also keeps the free checkout credit for later.
+  if (!input.paymentWaived && !input.skipPromoCredit && !deductBlockTime && discountCents === 0) {
     // p_charge_landing_fees is only sent when used, so the "all free" path also
     // works before migration 121 is applied.
     const { data: creditRows, error: creditErr } = await createAdminClient().rpc(
@@ -2221,13 +2244,17 @@ export async function markCheckoutOutcome(input: {
     ? `${blockTimeDeduction.deducted.toFixed(1)}h deducted from block time package, ${blockTimeDeduction.after.toFixed(1)}h remaining.` +
       (invoicedFlightHours > 0 ? ` ${invoicedFlightHours.toFixed(1)}h invoiced at $${ratePerHour.toFixed(2)}/h.` : '')
     : null
-  const historyNote = input.paymentWaived
+  const discountSummary = discountCents > 0
+    ? `Discount of $${(discountCents / 100).toFixed(2)} given${discountReason ? ` (${discountReason})` : ''}.`
+    : null
+  const historyNoteBase = input.paymentWaived
     ? `Checkout outcome: ${input.outcome}. Payment waived. Reason: ${input.waiverReason ?? ''}`.trim()
     : coveredByPromotion
     ? `Checkout outcome: ${input.outcome}. Covered by Black Friday free checkout credit${input.promoChargeLandingFees ? ' (landing fees charged)' : ''}. ${input.adminNote ?? ''}`.trim()
     : blockTimeSummary
     ? `Checkout outcome: ${input.outcome}. ${blockTimeSummary} ${input.adminNote ?? ''}`.trim()
     : `Checkout outcome: ${input.outcome}. ${input.adminNote ?? ''}`.trim()
+  const historyNote = discountSummary ? `${historyNoteBase} ${discountSummary}` : historyNoteBase
 
   await supabase.from('booking_status_history').insert({
     booking_id:         input.bookingId,
@@ -2264,6 +2291,8 @@ export async function markCheckoutOutcome(input: {
           payment_waived:         false,
           block_time_hours_deducted: blockTimeDeduction?.deducted ?? null,
           block_time_hours_after:    blockTimeDeduction?.after ?? null,
+          discount_cents:            discountCents,
+          discount_reason:           discountReason,
         },
   })
 
@@ -2374,6 +2403,10 @@ export async function markCheckoutOutcome(input: {
     }
   }
 
+  if (discountSummary) {
+    notifBody = `${notifBody} A discount of $${(discountCents / 100).toFixed(2)} has been applied to your invoice.`
+  }
+
   if (blockTimeSummary) {
     // The payment wording above refers to the landing fees only now.
     notifBody = `Your checkout flight time was paid from your block time package: ${blockTimeSummary} ${notifBody}`
@@ -2432,6 +2465,8 @@ export async function markCheckoutOutcome(input: {
       amountDue: amountFormatted,
       invoiceNumber: invoiceRecord?.invoice_number || null,
       blockTimeDeduction,
+      discountCents,
+      discountReason,
     })
 
     if (input.outcome === 'cleared_to_fly' && finalBookingStatus === 'completed') {
@@ -4198,8 +4233,29 @@ export async function finaliseStandardBookingInvoice(input: {
   manualPaymentMethod?: ManualSettlementMethod
   waiverReason?: string
   minimumVdoDecision?: MinimumVdoDecision
+  // Dollar discount (in cents) the admin gives off what the customer pays.
+  // PAYF: off the booking invoice. Block time: off the landing fee invoice
+  // first, then any overage invoice. Not allowed with submissionMode 'waived'.
+  discountCents?: number
+  discountReason?: string
 }): Promise<void> {
   const { supabase, adminId } = await requireAdmin()
+
+  let discountCents = 0
+  if (input.discountCents != null && input.discountCents !== 0) {
+    if (!Number.isInteger(input.discountCents) || input.discountCents < 0) {
+      throw new Error('VALIDATION: Discount must be a positive amount in dollars and cents.')
+    }
+    if (input.submissionMode === 'waived') {
+      throw new Error('VALIDATION: A discount cannot be given when payment is waived.')
+    }
+    discountCents = input.discountCents
+  }
+  const discountReason = discountCents > 0 ? (input.discountReason?.trim() || null) : null
+  const discountLabel = `$${(discountCents / 100).toFixed(2)}`
+  const discountSentence = discountCents > 0
+    ? `A discount of ${discountLabel} has been applied${discountReason ? ` (${discountReason})` : ''}.`
+    : null
 
   validateTotalOnlyReadings(input.readings)
   const vdoReading = input.readings.vdo_total
@@ -4411,6 +4467,20 @@ export async function finaliseStandardBookingInvoice(input: {
       landingFeesTotal = Math.round(landingFeesTotal * 100) / 100
     }
 
+    // The discount comes off what the customer actually pays: landing fees
+    // plus any overage. Check it before any hours are deducted.
+    if (discountCents > 0) {
+      const expectedOverageHours = Math.max(effectiveVdoHoursRounded - Number(activePackage!.hours_remaining ?? 0), 0)
+      const expectedOverageCents = Math.round(expectedOverageHours * Number(activePackage!.rate_per_hour ?? 0) * 100)
+      const payableCents = Math.round(landingFeesTotal * 100) + expectedOverageCents
+      if (payableCents <= 0) {
+        throw new Error('VALIDATION: Nothing to discount — the hours come from block time and there are no landing fees or overage to pay.')
+      }
+      if (discountCents > payableCents) {
+        throw new Error(`VALIDATION: Discount (${discountLabel}) cannot be more than the amount the customer pays ($${(payableCents / 100).toFixed(2)}).`)
+      }
+    }
+
     const { data: drawdownRows, error: drawdownErr } = await supabase.rpc(
       'process_block_time_flight',
       {
@@ -4452,6 +4522,7 @@ export async function finaliseStandardBookingInvoice(input: {
             p_rate_cents_per_hour: PAYF_RATE_PER_HOUR * 100,
             p_landing_charges: landingChargesJson ?? null,
             p_admin_notes: `[AUTO FALLBACK] Pilot block time package expired or exhausted. Billed at Pay As You Fly rate ($${PAYF_RATE_PER_HOUR}/hr). Original admin note: ${input.adminNotes ?? 'none'}`,
+            ...(discountCents > 0 ? { p_discount_cents: discountCents, p_discount_reason: discountReason } : {}),
           },
         )
 
@@ -4525,10 +4596,70 @@ export async function finaliseStandardBookingInvoice(input: {
     }
     const hasOverage = drawdown.out_overage_invoice_id != null && Number(drawdown.out_overflow_hours) > 0
 
+    // ── Discount: taken off the landing fee invoice first, then the overage
+    // invoice. Totals are GST-inclusive, so the GST split is recomputed. An
+    // invoice discounted to $0 is closed as paid (nothing left to collect).
+    const landingGrossCents = drawdown.out_landing_invoice_id ? Math.round(landingFeesTotal * 100) : 0
+    const overageGrossCents = hasOverage ? Math.round(Number(drawdown.out_overflow_amount) * 100) : 0
+    let landingDiscountCents = 0
+    let overageDiscountCents = 0
+    let discountApplyError: string | null = null
+    if (discountCents > 0) {
+      landingDiscountCents = Math.min(discountCents, landingGrossCents)
+      overageDiscountCents = Math.min(discountCents - landingDiscountCents, overageGrossCents)
+      const discountDb = createAdminClient()
+      const applyDiscount = async (invoiceId: string, grossCents: number, cutCents: number) => {
+        if (cutCents <= 0) return
+        const parts = gstPartsForTotal((grossCents - cutCents) / 100)
+        const fullyCovered = grossCents - cutCents <= 0
+        const { data: rows, error } = await discountDb
+          .from('invoices')
+          .update({
+            subtotal: parts.subtotal,
+            gst_amount: parts.gstAmount,
+            total: parts.total,
+            discount_amount: cutCents / 100,
+            discount_reason: discountReason,
+            ...(fullyCovered ? { status: 'paid', paid_at: new Date().toISOString() } : {}),
+          })
+          .eq('id', invoiceId)
+          .eq('status', 'awaiting')
+          .select('id')
+        if (error) throw new Error(error.message)
+        if (!rows || rows.length === 0) throw new Error('Invoice was not in an awaiting state.')
+      }
+      try {
+        if (drawdown.out_landing_invoice_id) {
+          await applyDiscount(drawdown.out_landing_invoice_id, landingGrossCents, landingDiscountCents)
+        }
+        if (hasOverage && drawdown.out_overage_invoice_id) {
+          await applyDiscount(drawdown.out_overage_invoice_id, overageGrossCents, overageDiscountCents)
+        }
+      } catch (error: unknown) {
+        // Hours are already deducted, so finalisation continues at full price
+        // and the admin is told at the end.
+        discountApplyError = error instanceof Error ? error.message : 'Unknown error.'
+        landingDiscountCents = 0
+        overageDiscountCents = 0
+        console.error('[finaliseStandardBookingInvoice] discount could not be applied:', error)
+      }
+    }
+    const appliedDiscountCents = landingDiscountCents + overageDiscountCents
+    const landingPayable = (landingGrossCents - landingDiscountCents) / 100
+    const overagePayable = (overageGrossCents - overageDiscountCents) / 100
+    const overageOutstanding = hasOverage && overagePayable > 0
+    const discountByInvoiceId = new Map<string, number>()
+    if (drawdown.out_landing_invoice_id && landingDiscountCents > 0) {
+      discountByInvoiceId.set(drawdown.out_landing_invoice_id, landingDiscountCents / 100)
+    }
+    if (drawdown.out_overage_invoice_id && overageDiscountCents > 0) {
+      discountByInvoiceId.set(drawdown.out_overage_invoice_id, overageDiscountCents / 100)
+    }
+
     // ── Overage: no automatic card charge. The overage invoice stays
     // 'awaiting' and gates new bookings/purchases/top-ups until paid.
     // Flag it clearly to the admin (and to the customer's inbox).
-    if (hasOverage) {
+    if (overageOutstanding) {
       try {
         await supabase
           .from('verification_events')
@@ -4537,7 +4668,7 @@ export async function finaliseStandardBookingInvoice(input: {
             actor_role: 'system',
             event_type: 'message',
             title: 'BLOCK TIME OVERAGE — unpaid overage invoice issued',
-            body: `Flight for booking ${input.bookingId} exceeded the pilot's block time balance. Overage of ${drawdown.out_overflow_hours}h at the locked rate of $${Number(drawdown.out_rate_per_hour).toFixed(2)}/hr = $${Number(drawdown.out_overflow_amount).toFixed(2)} has been invoiced (invoice ${drawdown.out_overage_invoice_number}). The invoice is unpaid: the pilot cannot make new bookings, buy block time, or top up until it is settled. They can pay it from their Block Time page.`,
+            body: `Flight for booking ${input.bookingId} exceeded the pilot's block time balance. Overage of ${drawdown.out_overflow_hours}h at the locked rate of $${Number(drawdown.out_rate_per_hour).toFixed(2)}/hr = $${Number(drawdown.out_overflow_amount).toFixed(2)} has been invoiced (invoice ${drawdown.out_overage_invoice_number})${overageDiscountCents > 0 ? `, less a discount of $${(overageDiscountCents / 100).toFixed(2)} — $${overagePayable.toFixed(2)} to pay` : ''}. The invoice is unpaid: the pilot cannot make new bookings, buy block time, or top up until it is settled. They can pay it from their Block Time page.`,
             is_read: false,
             email_status: 'pending',
           })
@@ -4555,9 +4686,13 @@ export async function finaliseStandardBookingInvoice(input: {
       | 'awaiting'
       | 'settled_manual'
       | 'waived'
+      | 'discounted'
       | null = null
     let landingSettlementError: string | null = null
-    if (drawdown.out_landing_invoice_id && landingFeesTotal > 0) {
+    if (drawdown.out_landing_invoice_id && landingFeesTotal > 0 && landingPayable <= 0) {
+      // Fully covered by the discount — already closed above.
+      landingOutcome = 'discounted'
+    } else if (drawdown.out_landing_invoice_id && landingFeesTotal > 0) {
       try {
         if (landingSettlement.action === 'waive') {
           const { data: waivedRows, error: waiveErr } = await supabase
@@ -4590,7 +4725,7 @@ export async function finaliseStandardBookingInvoice(input: {
       }
     }
 
-    const isPaymentPending = (landingOutcome === 'awaiting') || hasOverage
+    const isPaymentPending = (landingOutcome === 'awaiting') || overageOutstanding
     const blockTimeBookingStatus = isPaymentPending ? 'payment_pending' : 'completed'
 
     const { error: bookingStatusErr } = await supabase
@@ -4620,7 +4755,7 @@ export async function finaliseStandardBookingInvoice(input: {
     try {
       const { data: authData } = await supabase.auth.getUser()
       const blockTimeHistoryNote = isPaymentPending
-        ? (hasOverage
+        ? (overageOutstanding
             ? `Block time flight finalised. Overage invoice ${drawdown.out_overage_invoice_number} awaiting payment.`
             : `Block time flight finalised. Landing fee invoice ${drawdown.out_landing_invoice_number} awaiting payment.`)
         : (minimumVdoOutcomeMessage
@@ -4747,12 +4882,23 @@ export async function finaliseStandardBookingInvoice(input: {
           billToName: pilotProfile?.full_name?.trim() || snapshotProfile?.full_name?.trim() || 'Pilot',
           billToEmail: pilotProfile?.email?.trim() || '—',
           billToPhone: (pilotProfile as any)?.phone_number || null,
-          lineItems: (lineItems ?? []).map((lineItem) => ({
-            description: lineItem.description,
-            quantity: Number(lineItem.quantity),
-            unitPrice: Number(lineItem.unit_price),
-            amount: Number(lineItem.amount),
-          })),
+          lineItems: [
+            ...(lineItems ?? []).map((lineItem) => ({
+              description: lineItem.description,
+              quantity: Number(lineItem.quantity),
+              unitPrice: Number(lineItem.unit_price),
+              amount: Number(lineItem.amount),
+            })),
+            // Shown on the PDF only — invoice_line_items amounts must be >= 0.
+            ...(discountByInvoiceId.has(invoice.id)
+              ? [{
+                  description: `Discount${discountReason ? ` — ${discountReason}` : ''}`,
+                  quantity: 1,
+                  unitPrice: -discountByInvoiceId.get(invoice.id)!,
+                  amount: -discountByInvoiceId.get(invoice.id)!,
+                }]
+              : []),
+          ],
           subtotal: Number(invoice.subtotal),
           gstAmount: Number(invoice.gst_amount),
           total: Number(invoice.total),
@@ -4791,14 +4937,29 @@ export async function finaliseStandardBookingInvoice(input: {
       ...(minimumVdoOutcomeMessage ? [minimumVdoOutcomeMessage] : []),
       `Your flight of ${vdoReading}h has been recorded and ${deductedHours}h deducted from your Block Time balance. Remaining balance: ${drawdown.out_hours_after}h.`,
     ]
-    if (hasOverage) {
+    if (overageOutstanding) {
       blockTimeMessageParts.push(
-        `Your flight exceeded your remaining balance: ${drawdown.out_overflow_hours}h has been invoiced separately as Block Time Overage at your locked rate of $${Number(drawdown.out_rate_per_hour).toFixed(2)}/hr (invoice ${drawdown.out_overage_invoice_number}, $${Number(drawdown.out_overflow_amount).toFixed(2)}). Please pay this invoice from your Block Time page — new bookings and block time purchases are unavailable until it is settled.`,
+        `Your flight exceeded your remaining balance: ${drawdown.out_overflow_hours}h has been invoiced separately as Block Time Overage at your locked rate of $${Number(drawdown.out_rate_per_hour).toFixed(2)}/hr (invoice ${drawdown.out_overage_invoice_number}, $${overagePayable.toFixed(2)}${overageDiscountCents > 0 ? ` after a $${(overageDiscountCents / 100).toFixed(2)} discount` : ''}). Please pay this invoice from your Block Time page — new bookings and block time purchases are unavailable until it is settled.`,
+      )
+    } else if (hasOverage) {
+      blockTimeMessageParts.push(
+        `Your flight exceeded your remaining balance by ${drawdown.out_overflow_hours}h. The overage (invoice ${drawdown.out_overage_invoice_number}) was fully covered by your discount, so there is nothing to pay.`,
+      )
+    }
+    if (appliedDiscountCents > 0) {
+      blockTimeMessageParts.push(
+        `A discount of $${(appliedDiscountCents / 100).toFixed(2)} has been applied${discountReason ? ` (${discountReason})` : ''}.`,
       )
     }
     if (drawdown.out_landing_invoice_id) {
-      const landingAmountLabel = `$${landingFeesTotal.toFixed(2)}`
-      if (landingOutcome === 'settled_manual') {
+      const landingAmountLabel = landingDiscountCents > 0
+        ? `$${landingPayable.toFixed(2)} (after a $${(landingDiscountCents / 100).toFixed(2)} discount)`
+        : `$${landingFeesTotal.toFixed(2)}`
+      if (landingOutcome === 'discounted') {
+        blockTimeMessageParts.push(
+          `Landing fees of $${landingFeesTotal.toFixed(2)} (invoice ${drawdown.out_landing_invoice_number}) were fully covered by your discount — nothing to pay.`,
+        )
+      } else if (landingOutcome === 'settled_manual') {
         blockTimeMessageParts.push(
           `Landing fees of ${landingAmountLabel} (invoice ${drawdown.out_landing_invoice_number}) have been recorded as paid.`,
         )
@@ -4907,18 +5068,25 @@ export async function finaliseStandardBookingInvoice(input: {
         submission_mode: submissionMode,
         landing_settlement: landingOutcome,
         landing_waiver_reason: landingOutcome === 'waived' ? input.waiverReason?.trim() ?? null : null,
+        discount_amount: appliedDiscountCents / 100,
+        discount_landing_amount: landingDiscountCents / 100,
+        discount_overage_amount: overageDiscountCents / 100,
+        discount_reason: appliedDiscountCents > 0 ? discountReason : null,
       },
     })
 
     const verificationBodyParts = [
       ...(minimumVdoOutcomeMessage ? [minimumVdoOutcomeMessage] : []),
-      hasOverage
+      overageOutstanding
         ? `${deductedHours}h deducted from your Block Time balance. Remaining balance: ${drawdown.out_hours_after}h. Your flight exceeded your balance — ${drawdown.out_overflow_hours}h has been invoiced as overage at your locked rate of $${Number(drawdown.out_rate_per_hour).toFixed(2)}/hr. Please pay invoice ${drawdown.out_overage_invoice_number} from your Block Time page to keep booking.`
         : `${deductedHours}h deducted from your Block Time balance. Remaining balance: ${drawdown.out_hours_after}h.`,
+      ...(appliedDiscountCents > 0
+        ? [`A discount of $${(appliedDiscountCents / 100).toFixed(2)} has been applied${discountReason ? ` (${discountReason})` : ''}.`]
+        : []),
     ]
     if (hasAwaitingLandingInvoice) {
       verificationBodyParts.push(
-        `Landing fees of $${landingFeesTotal.toFixed(2)} (invoice ${drawdown.out_landing_invoice_number}) require payment — open Purchases to pay.`,
+        `Landing fees of $${landingPayable.toFixed(2)} (invoice ${drawdown.out_landing_invoice_number}) require payment — open Purchases to pay.`,
       )
     }
 
@@ -4986,6 +5154,12 @@ export async function finaliseStandardBookingInvoice(input: {
     // (drawdown, flight record, booking status) has completed successfully;
     // the landing invoice is still 'awaiting' with no payment method and can
     // be settled from the customer's profile (Block time flight invoices).
+    if (discountApplyError) {
+      throw new Error(
+        `Flight record finalised, but the ${discountLabel} discount could not be applied: ${discountApplyError} ` +
+        `The invoices were issued at the full amount — adjust them from the customer's profile.`,
+      )
+    }
     if (landingSettlementError) {
       throw new Error(
         `Flight record finalised, but the landing fee invoice ${drawdown.out_landing_invoice_number ?? ''} could not be routed to the chosen payment path: ${landingSettlementError} ` +
@@ -5006,6 +5180,8 @@ export async function finaliseStandardBookingInvoice(input: {
       p_rate_cents_per_hour: rateCents,
       p_landing_charges:     landingChargesJson.length > 0 ? landingChargesJson : null,
       p_admin_notes:         input.adminNotes ?? null,
+      // Only sent when used, so this works before migration 130 is applied.
+      ...(discountCents > 0 ? { p_discount_cents: discountCents, p_discount_reason: discountReason } : {}),
     },
   )
 
@@ -5175,7 +5351,9 @@ export async function finaliseStandardBookingInvoice(input: {
       : finalBookingStatus === 'completed'
         ? (billingBranch.kind === 'invoice' && input.submissionMode === 'mark_paid'
             ? 'Invoice settled by manual payment. Booking completed.'
-            : 'Invoice settled by customer credit. Booking completed.')
+            : discountCents > 0
+              ? 'Nothing left to pay after the discount (and any account credit). Booking completed.'
+              : 'Invoice settled by customer credit. Booking completed.')
         : 'Admin finalised flight billing. Payment request sent to customer.',
   })
 
@@ -5185,7 +5363,7 @@ export async function finaliseStandardBookingInvoice(input: {
       actor_user_id: adminId,
       actor_role:    'admin',
       event_type:    'booking_invoice_finalised',
-      event_summary: `${minimumVdoOutcomeMessage ? `${minimumVdoOutcomeMessage} ` : ''}Admin finalised standard booking invoice. VDO: ${vdoReading}h @ $${input.ratePerHour}/hr. Final status: ${finalBookingStatus}.`,
+      event_summary: `${minimumVdoOutcomeMessage ? `${minimumVdoOutcomeMessage} ` : ''}Admin finalised standard booking invoice. VDO: ${vdoReading}h @ $${input.ratePerHour}/hr.${discountSentence ? ` ${discountSentence}` : ''} Final status: ${finalBookingStatus}.`,
       new_value: {
         vdo_reading:     vdoReading,
         rate_per_hour:   input.ratePerHour,
@@ -5197,6 +5375,8 @@ export async function finaliseStandardBookingInvoice(input: {
         payment_method:  submissionMode === 'mark_paid' ? input.manualPaymentMethod ?? null : null,
         submission_mode: submissionMode,
         payment_waived:  billingBranch.kind === 'waived',
+        discount_cents:  discountCents,
+        discount_reason: discountReason,
       },
     })
 
@@ -5212,13 +5392,15 @@ export async function finaliseStandardBookingInvoice(input: {
       title: wasWaived
         ? 'Flight invoice waived'
         : isSettledByCredit
-          ? 'Flight invoice settled by credit'
+          ? (discountCents > 0 ? 'Flight invoice — nothing to pay' : 'Flight invoice settled by credit')
           : 'Flight invoice ready — payment required',
       body: `${minimumVdoOutcomeMessage ? `${minimumVdoOutcomeMessage} ` : ''}${wasWaived
         ? 'Your flight invoice has been waived by the admin team. Your booking is now complete.'
         : isSettledByCredit
-          ? 'Your flight invoice has been settled using your account credit. Your booking is now complete.'
-          : 'Your flight invoice has been issued. Please pay the invoice to close your booking.'}`,
+          ? (discountCents > 0
+              ? 'Nothing is left to pay on your flight invoice after the discount. Your booking is now complete.'
+              : 'Your flight invoice has been settled using your account credit. Your booking is now complete.')
+          : 'Your flight invoice has been issued. Please pay the invoice to close your booking.'}${discountSentence ? ` ${discountSentence}` : ''}`,
       is_read:      false,
       email_status: 'skipped',
     })
@@ -5230,7 +5412,7 @@ export async function finaliseStandardBookingInvoice(input: {
     .eq('id', booking.booking_owner_user_id)
     .single()
   if (profileForInvoiceEmail?.email) {
-    const invoiceEmailPrefix = minimumVdoOutcomeMessage ? `${minimumVdoOutcomeMessage} ` : ''
+    const invoiceEmailPrefix = [minimumVdoOutcomeMessage, discountSentence].filter(Boolean).map((part) => `${part} `).join('')
 
     const [{ data: aircraftRecord }, { data: invoiceRecord }] = await Promise.all([
       booking.aircraft_id
@@ -5292,7 +5474,9 @@ export async function finaliseStandardBookingInvoice(input: {
         paymentMethod: 'credit',
         invoiceNumber: invoiceRecord?.invoice_number || null,
         pdfUrl: pdfUrl,
-        message: `${invoiceEmailPrefix}Your flight invoice has been settled using your account credit. Your booking is now complete.`.trim(),
+        message: (discountCents > 0
+          ? `${invoiceEmailPrefix}Nothing is left to pay on your flight invoice. Your booking is now complete.`
+          : `${invoiceEmailPrefix}Your flight invoice has been settled using your account credit. Your booking is now complete.`).trim(),
       })
     } else {
       eventType = 'post_flight_payment_required'
@@ -5368,6 +5552,8 @@ export async function adminSubmitFlightRecord(input: {
   manualPaymentMethod?: ManualSettlementMethod
   waiverReason?: string
   minimumVdoDecision?: MinimumVdoDecision
+  discountCents?: number
+  discountReason?: string
 }): Promise<void> {
   const { supabase, adminId } = await requireAdmin()
 
@@ -5464,6 +5650,8 @@ export async function adminSubmitFlightRecord(input: {
       manualPaymentMethod: input.manualPaymentMethod,
       waiverReason:    input.waiverReason,
       minimumVdoDecision: input.minimumVdoDecision,
+      discountCents:   input.discountCents,
+      discountReason:  input.discountReason,
     })
   } catch (finaliseErr) {
     // Only roll back when no billing was written. If the drawdown / invoice

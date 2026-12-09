@@ -33,6 +33,9 @@ type Props = {
     payment_method: string | null
     is_block_time_overage?: boolean
     admin_notes?: string | null
+    /** Admin discount already taken off subtotal_cents. */
+    discount_cents?: number | null
+    discount_reason?: string | null
   }
   landingCharges?: Array<{
     airportLabel: string
@@ -135,6 +138,23 @@ export default function BookingPaymentCard({
     landingCents != null && landingCents > 0
       ? money(landingCents)
       : money(landingCharges.reduce((sum, charge) => sum + charge.totalAmountCents, 0))
+
+  const discountCents = Math.max(Number(invoice.discount_cents ?? 0), 0)
+  const discountRow = discountCents > 0 ? (
+    <div className="border-t border-[#152d5a]/10 pt-3">
+      <div className="flex items-start justify-between gap-4 text-emerald-700">
+        <div className="min-w-0 flex-1 pr-3">
+          <p className="font-medium">Discount</p>
+          {invoice.discount_reason ? (
+            <p className="mt-1 text-[12px] leading-relaxed text-emerald-700/80">{invoice.discount_reason}</p>
+          ) : null}
+        </div>
+        <p className="shrink-0 font-medium tabular-nums">−${money(discountCents)}</p>
+      </div>
+    </div>
+  ) : null
+  const discountFormulaPart = discountCents > 0 ? ` − $${money(discountCents)}` : ''
+  const subtotalBeforeDiscountCents = invoice.subtotal_cents + discountCents
 
   // ── Awaiting payment confirmation ─────────────────────────────────────────
   if (displayState === 'payment_review_pending') {
@@ -320,13 +340,19 @@ export default function BookingPaymentCard({
                 </div>
               )}
 
+              {discountRow}
+
               <div className="flex items-start justify-between gap-4 border-t border-[#152d5a]/10 pt-3 font-semibold text-[#152d5a]">
                 <p>Flight total</p>
                 <div className="shrink-0 text-right">
                   <p className="tabular-nums">${subtotal}</p>
                   {blockTimeBreakdown?.hasOverage && (landingCharges.length > 0 || (landingCents != null && landingCents > 0)) ? (
                     <p className="mt-1 text-[12px] font-medium tabular-nums text-[#4b6390]">
-                      ${money(blockTimeBreakdown.overageAmountCents ?? 0)} + ${landingCalcTotal} = ${subtotal}
+                      ${money(blockTimeBreakdown.overageAmountCents ?? 0)} + ${landingCalcTotal}{discountFormulaPart} = ${subtotal}
+                    </p>
+                  ) : discountCents > 0 ? (
+                    <p className="mt-1 text-[12px] font-medium tabular-nums text-[#4b6390]">
+                      ${money(subtotalBeforeDiscountCents)}{discountFormulaPart} = ${subtotal}
                     </p>
                   ) : null}
                 </div>
@@ -371,6 +397,8 @@ export default function BookingPaymentCard({
                 </div>
               )}
 
+              {discountRow}
+
               <div className="flex items-start justify-between gap-4 border-t border-[#152d5a]/10 pt-3 font-semibold text-[#152d5a]">
                 <p>Flight total</p>
                 <div className="shrink-0 text-right">
@@ -385,6 +413,7 @@ export default function BookingPaymentCard({
                       ]
                         .filter(Boolean)
                         .join(' + ')}
+                      {discountFormulaPart}
                       {' = '}${subtotal}
                     </p>
                   ) : null}
@@ -392,10 +421,13 @@ export default function BookingPaymentCard({
               </div>
             </>
           ) : (
-            <div className="flex justify-between gap-4 text-[#152d5a]">
-              <span>Flight Total (VDO + landings)</span>
-              <span className="font-medium tabular-nums">${subtotal}</span>
-            </div>
+            <>
+              {discountRow}
+              <div className="flex justify-between gap-4 text-[#152d5a]">
+                <span>Flight Total (VDO + landings){discountCents > 0 ? ' after discount' : ''}</span>
+                <span className="font-medium tabular-nums">${subtotal}</span>
+              </div>
+            </>
           )}
 
           {invoice.advance_applied_cents > 0 && (

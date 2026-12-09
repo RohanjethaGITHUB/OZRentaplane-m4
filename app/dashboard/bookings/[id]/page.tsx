@@ -141,6 +141,8 @@ type StandardBookingInvoicePreview = {
   status: string
   payment_method: string | null
   admin_notes?: string | null
+  discount_cents?: number | null
+  discount_reason?: string | null
 }
 
 type InvoiceLandingChargePreview = {
@@ -380,6 +382,8 @@ function NextActionCard({
     checkout_final_amount_cents?: number | null
     block_time_hours_deducted?: number | null
     block_time_hours_after?: number | null
+    discount_cents?: number | null
+    discount_reason?: string | null
   } | null
   checkoutLandingCharges?:  InvoiceLandingChargePreview[]
   bankTransferSubmission?:  { id: string; status: string } | null
@@ -404,6 +408,7 @@ function NextActionCard({
     landing_amount_cents?: number
     overage_hours?: number
     overage_rate_cents?: number
+    discount_cents?: number
   } | null
   blockTimeBankDetails?: { bankName?: string; accountName: string; bsb: string; accountNumber: string } | null
   cancellationRequest?:     { status: string; charge_amount_cents: number | null; customer_message: string | null } | null
@@ -591,6 +596,7 @@ function NextActionCard({
             status: blockTimePayInvoice.status,
             payment_method: blockTimePayInvoice.payment_method,
             is_block_time_overage: blockTimePayInvoice.is_block_time_overage,
+            discount_cents: blockTimePayInvoice.discount_cents,
           }}
           blockTimeBreakdown={{
             hasOverage: blockTimePayInvoice.has_overage,
@@ -1442,7 +1448,8 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
           vdo_reading, vdo_start_reading, vdo_end_reading,
           checkout_duration_hours, checkout_rate_cents_per_hour, checkout_calculated_amount_cents,
           checkout_landing_subtotal_cents, checkout_final_amount_cents,
-          block_time_hours_deducted, block_time_hours_after
+          block_time_hours_deducted, block_time_hours_after,
+          discount_cents, discount_reason
         `)
         .eq('booking_id', booking.id)
         .order('created_at', { ascending: false })
@@ -1517,6 +1524,22 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
       .maybeSingle()
     bookingInvoice = bInv as StandardBookingInvoicePreview | null
 
+    if (bookingInvoice) {
+      // Admin discount (migration 130) — separate query, errors ignored.
+      const { data: discountRow } = await supabase
+        .from('booking_invoices')
+        .select('discount_cents, discount_reason')
+        .eq('id', bookingInvoice.id)
+        .maybeSingle()
+      if (discountRow) {
+        bookingInvoice = {
+          ...bookingInvoice,
+          discount_cents: Number((discountRow as any).discount_cents ?? 0),
+          discount_reason: (discountRow as any).discount_reason ?? null,
+        }
+      }
+    }
+
     if (bInv) {
       const [{ data: bSub }, { data: landingRows }] = await Promise.all([
         supabase
@@ -1581,6 +1604,7 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
     landing_amount_cents: number
     overage_hours: number
     overage_rate_cents: number
+    discount_cents: number
   }
   let blockTimePayInvoice: BlockTimePayInvoice | null = null
   let blockTimeBankDetails: { bankName?: string; accountName: string; bsb: string; accountNumber: string } | null = null
@@ -1607,10 +1631,21 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
         ? Math.round(Number(overageLine.amount) * 100)
         : (overageHours > 0 ? Math.round(overageHours * overageRateCents) : (overageInv ? Math.round(Number(overageInv.total) * 100) : 0))
 
-      const landingAmountCents = landingInv ? Math.round(Number(landingInv.total) * 100) : 0
+      // Amounts before any admin discount come from the line items; the
+      // invoice total is what is left to pay after the discount.
+      const landingLineSumCents = landingInv
+        ? Math.round(((landingInv as any).invoice_line_items ?? [])
+            .reduce((sum: number, l: any) => sum + (Number(l.amount) || 0), 0) * 100)
+        : 0
+      const landingPayableCents = landingInv ? Math.round(Number(landingInv.total) * 100) : 0
+      const landingAmountCents = landingInv ? Math.max(landingLineSumCents, landingPayableCents) : 0
+      const overagePayableCents = overageInv ? Math.round(Number(overageInv.total) * 100) : 0
+      const btDiscountCents =
+        Math.max((overageInv ? overageAmountCents : 0) - overagePayableCents, 0) +
+        Math.max(landingAmountCents - landingPayableCents, 0)
 
       const primaryInv = overageInv || landingInv || btInvoices[0]
-      const combinedTotalCents = (overageInv ? overageAmountCents : 0) + (landingInv ? landingAmountCents : 0)
+      const combinedTotalCents = overagePayableCents + landingPayableCents
 
       blockTimePayInvoice = {
         id: primaryInv.id,
@@ -1627,6 +1662,7 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
         landing_amount_cents: landingAmountCents,
         overage_hours: overageHours,
         overage_rate_cents: overageRateCents,
+        discount_cents: btDiscountCents,
       }
 
       const name = PAYMENT_CONFIG.BANK_ACCOUNT_NAME

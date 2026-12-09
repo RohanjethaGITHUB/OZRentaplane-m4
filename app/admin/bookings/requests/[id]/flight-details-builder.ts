@@ -353,6 +353,8 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
   let landingSubtotalCents = landingItems.reduce((acc, curr) => acc + curr.totalFeeCents, 0)
   let subtotalCents = 0
   let advanceAppliedCents = 0
+  let discountCents = 0
+  let discountReason: string | null = null
   let amountDueCents = 0
   let totalPaidCents = 0
   let status = 'pending'
@@ -384,9 +386,17 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
       ? Number(checkoutInvoice.checkout_calculated_amount_cents)
       : Math.round(billableHours * hourlyRateCents)
     landingSubtotalCents = Number(checkoutInvoice.checkout_landing_subtotal_cents) ?? landingSubtotalCents
-    subtotalCents = Number(checkoutInvoice.checkout_final_amount_cents) || (flightAmountCents + landingSubtotalCents)
+    discountCents = Number(checkoutInvoice.discount_cents ?? 0)
+    discountReason = checkoutInvoice.discount_reason ?? null
+    // checkout_final_amount_cents is the total after any discount and can be a
+    // real $0 (full discount) — only recompute when it is missing.
+    subtotalCents = checkoutInvoice.checkout_final_amount_cents != null
+      ? Number(checkoutInvoice.checkout_final_amount_cents)
+      : (flightAmountCents + landingSubtotalCents - discountCents)
     advanceAppliedCents = Number(checkoutInvoice.advance_applied_cents) || 0
-    amountDueCents = Number(checkoutInvoice.stripe_amount_due_cents) || (subtotalCents - advanceAppliedCents)
+    amountDueCents = checkoutInvoice.stripe_amount_due_cents != null
+      ? Number(checkoutInvoice.stripe_amount_due_cents)
+      : (subtotalCents - advanceAppliedCents)
     totalPaidCents = Number(checkoutInvoice.total_paid_cents) || 0
     status = checkoutInvoice.status || 'pending'
     waiverReason = checkoutInvoice.waiver_reason || null
@@ -424,17 +434,26 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
       const overageAmount = overageLine?.amount != null
         ? Math.round(Number(overageLine.amount) * 100)
         : (overageHours > 0 ? Math.round(overageHours * hourlyRateCents) : (overageInv ? Math.round(Number(overageInv.total || 0) * 100) : 0))
-      const landingAmount = landingInv ? Math.round(Number(landingInv.total || 0) * 100) : landingSubtotalCents
+      // Admin discount (migration 130): invoice totals are after the
+      // discount; landing/overage amounts shown are before it.
+      const landingDiscount = landingInv ? Math.round(Number((landingInv as any).discount_amount || 0) * 100) : 0
+      const overageDiscount = overageInv ? Math.round(Number((overageInv as any).discount_amount || 0) * 100) : 0
+      const landingNet = landingInv ? Math.round(Number(landingInv.total || 0) * 100) : landingSubtotalCents
+      const landingAmount = landingNet + landingDiscount
+      const overageNet = overageInv ? Math.max(overageAmount - overageDiscount, 0) : overageAmount
+      discountCents = landingDiscount + overageDiscount
+      discountReason = ((landingDiscount > 0 ? (landingInv as any)?.discount_reason : null)
+        ?? (overageDiscount > 0 ? (overageInv as any)?.discount_reason : null)) || null
 
       flightAmountCents = overageAmount // Flight overage charge
       landingSubtotalCents = landingAmount
-      subtotalCents = landingAmount + overageAmount
+      subtotalCents = landingNet + overageNet
 
       // Amount due is any unpaid landing fee + overage invoices
-      const landingDue = landingInv?.status === 'paid' ? 0 : landingAmount
-      const overageDue = overageInv?.status === 'paid' ? 0 : overageAmount
+      const landingDue = landingInv?.status === 'paid' ? 0 : landingNet
+      const overageDue = overageInv?.status === 'paid' ? 0 : overageNet
       amountDueCents = landingDue + overageDue
-      totalPaidCents = (landingInv?.status === 'paid' ? landingAmount : 0) + (overageInv?.status === 'paid' ? overageAmount : 0)
+      totalPaidCents = (landingInv?.status === 'paid' ? landingNet : 0) + (overageInv?.status === 'paid' ? overageNet : 0)
 
       invoiceNumber = overageInv && landingInv
         ? `${overageInv.invoice_number} · ${landingInv.invoice_number}`
@@ -487,7 +506,13 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
     billableHours = Number(standardInvoice.vdo_reading) || billableHours
     flightAmountCents = Number(standardInvoice.base_amount_cents) || Math.round(billableHours * hourlyRateCents)
     landingSubtotalCents = Number(standardInvoice.landing_subtotal_cents) ?? landingSubtotalCents
-    subtotalCents = Number(standardInvoice.subtotal_cents) || (flightAmountCents + landingSubtotalCents)
+    // Admin discount (migration 130). subtotal_cents is after the discount and
+    // can be a real $0, so only recompute when it is missing.
+    discountCents = Number(standardInvoice.discount_cents ?? 0)
+    discountReason = standardInvoice.discount_reason ?? null
+    subtotalCents = standardInvoice.subtotal_cents != null
+      ? Number(standardInvoice.subtotal_cents)
+      : (flightAmountCents + landingSubtotalCents - discountCents)
     advanceAppliedCents = Number(standardInvoice.advance_applied_cents) || 0
     amountDueCents = Number(standardInvoice.stripe_amount_due_cents) ?? (subtotalCents - advanceAppliedCents)
     totalPaidCents = Number(standardInvoice.total_paid_cents) || 0
@@ -598,6 +623,8 @@ export function buildFlightDetailsData(input: BuildFlightDetailsInput): FlightDe
       flightAmountCents,
       landingSubtotalCents,
       subtotalCents,
+      discountCents,
+      discountReason,
       advanceAppliedCents,
       amountDueCents,
       totalPaidCents,

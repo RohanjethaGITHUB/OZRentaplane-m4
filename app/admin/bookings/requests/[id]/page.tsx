@@ -686,6 +686,8 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
         status,
         block_time_hours_deducted,
         block_time_hours_after,
+        discount_cents,
+        discount_reason,
         vdo_reading,
         vdo_start_reading,
         vdo_end_reading,
@@ -988,6 +990,39 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
     !(bookingType === 'checkout' && status === 'checkout_confirmed') &&
     !(bookingType === 'standard' && isFlightCancellable)
 
+  // Admin discounts on standard-flight invoices (migration 130). Separate
+  // tolerant queries so the page still loads if the columns are missing.
+  let standardDiscount: { cents: number; reason: string | null } | null = null
+  const blockTimeDiscountById = new Map<string, { amount: number; reason: string | null }>()
+  if (bookingType === 'standard') {
+    const [{ data: stdDiscountRow }, { data: btDiscountRows }] = await Promise.all([
+      supabase
+        .from('booking_invoices')
+        .select('discount_cents, discount_reason')
+        .eq('booking_id', booking.id)
+        .gt('discount_cents', 0)
+        .maybeSingle(),
+      supabase
+        .from('invoices')
+        .select('id, discount_amount, discount_reason')
+        .eq('booking_id', booking.id)
+        .gt('discount_amount', 0),
+    ])
+    if (stdDiscountRow) {
+      standardDiscount = {
+        cents: Number((stdDiscountRow as any).discount_cents ?? 0),
+        reason: (stdDiscountRow as any).discount_reason ?? null,
+      }
+    }
+    for (const row of (btDiscountRows ?? []) as Array<{ id: string; discount_amount: number | null; discount_reason: string | null }>) {
+      blockTimeDiscountById.set(row.id, { amount: Number(row.discount_amount ?? 0), reason: row.discount_reason ?? null })
+    }
+  }
+  const discountSuffix = (invoiceId: string) => {
+    const d = blockTimeDiscountById.get(invoiceId)
+    return d ? ` (after $${d.amount.toFixed(2)} discount)` : ''
+  }
+
   const chargesAndPayment = bookingType === 'standard'
     ? standardInvoice
       ? {
@@ -1022,7 +1057,12 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
             return standardInvoice.paid_at ? paidAtLabel : null
           })(),
           settlementNote: settlementAdminNote,
-          detailLines: null as { label: string; value: string }[] | null,
+          detailLines: (standardDiscount && standardDiscount.cents > 0
+            ? [{
+                label: 'Discount given',
+                value: `−$${(standardDiscount.cents / 100).toFixed(2)}${standardDiscount.reason ? ` · ${standardDiscount.reason}` : ''} (already taken off the total)`,
+              }]
+            : null) as { label: string; value: string }[] | null,
         }
       : (() => {
           type BlockTimeInvoiceRow = {
@@ -1061,14 +1101,27 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
           if (overageInvoice) {
             detailLines.push({
               label: `Overage (${overageInvoice.invoice_number})`,
-              value: `$${Number(overageInvoice.total).toFixed(2)} · ${overageInvoice.status}`,
+              value: `$${Number(overageInvoice.total).toFixed(2)}${discountSuffix(overageInvoice.id)} · ${overageInvoice.status}`,
             })
           }
           if (landingInvoice) {
             detailLines.push({
               label: `Landing fees (${landingInvoice.invoice_number})`,
-              value: `$${Number(landingInvoice.total).toFixed(2)} · ${landingInvoice.status}`,
+              value: `$${Number(landingInvoice.total).toFixed(2)}${discountSuffix(landingInvoice.id)} · ${landingInvoice.status}`,
             })
+          }
+          {
+            const btDiscounts = blockTimeInvoices
+              .map((invoice) => blockTimeDiscountById.get(invoice.id))
+              .filter((d): d is { amount: number; reason: string | null } => Boolean(d))
+            const btDiscountTotal = btDiscounts.reduce((sum, d) => sum + d.amount, 0)
+            if (btDiscountTotal > 0) {
+              const reason = btDiscounts.map((d) => d.reason).find(Boolean)
+              detailLines.push({
+                label: 'Discount given',
+                value: `−$${btDiscountTotal.toFixed(2)}${reason ? ` · ${reason}` : ''} (landing fees first, then overage)`,
+              })
+            }
           }
 
           return {
@@ -1111,6 +1164,17 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
                   : ''
               }`
             : 'Not recorded',
+          // Admin discount (migration 129), shown when revisiting the checkout.
+          detailLines: Number((checkoutInvoice as { discount_cents?: number | null }).discount_cents ?? 0) > 0
+            ? [{
+                label: 'Discount',
+                value: `−$${(Number((checkoutInvoice as { discount_cents?: number | null }).discount_cents) / 100).toFixed(2)}${
+                  (checkoutInvoice as { discount_reason?: string | null }).discount_reason
+                    ? ` · ${(checkoutInvoice as { discount_reason?: string | null }).discount_reason}`
+                    : ''
+                }`,
+              }]
+            : null,
           totalChargedLabel: checkoutInvoice.checkout_final_amount_cents
             ? `$${(checkoutInvoice.checkout_final_amount_cents / 100).toFixed(2)}`
             : ((checkoutInvoice.total_paid_cents ?? 0) > 0
@@ -1205,8 +1269,17 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
     aircraft: aircraft as any,
     flightRecord: flightRecordRow,
     bookingFlightLog: bookingFlightLogRow,
-    standardInvoice: standardBookingInvoiceRow,
-    blockTimeInvoices: blockTimeInvoiceRows as any[],
+    standardInvoice: standardBookingInvoiceRow
+      ? {
+          ...(standardBookingInvoiceRow as any),
+          discount_cents: standardDiscount?.cents ?? 0,
+          discount_reason: standardDiscount?.reason ?? null,
+        }
+      : null,
+    blockTimeInvoices: ((blockTimeInvoiceRows ?? []) as any[]).map((invoice) => {
+      const d = blockTimeDiscountById.get(invoice.id)
+      return d ? { ...invoice, discount_amount: d.amount, discount_reason: d.reason } : invoice
+    }),
     activeBlockTime:
       activeBlockTime ??
       (latestPackageRow

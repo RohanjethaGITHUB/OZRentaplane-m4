@@ -343,6 +343,9 @@ export function checkoutPaymentRequiredEmail(details: {
   invoiceNumber?: string | null
   /** Set when the checkout flight time was paid from the block time package. */
   blockTimeDeduction?: { deducted: number; after: number } | null
+  /** Admin discount in cents (migration 129). */
+  discountCents?: number | null
+  discountReason?: string | null
 }) {
   const bt = details.blockTimeDeduction ?? null
   return {
@@ -362,6 +365,12 @@ export function checkoutPaymentRequiredEmail(details: {
               { label: 'Block Time Deducted', value: `${bt.deducted.toFixed(1)} hours` },
               { label: 'Block Time Remaining', value: `${bt.after.toFixed(1)} hours` },
             ]
+          : []),
+        ...(details.discountCents && details.discountCents > 0
+          ? [{
+              label: 'Discount',
+              value: `−$${(details.discountCents / 100).toFixed(2)}${details.discountReason ? ` (${details.discountReason})` : ''}`,
+            }]
           : []),
         { label: 'Amount Due (Inc. GST)', value: details.amountDue },
       ],

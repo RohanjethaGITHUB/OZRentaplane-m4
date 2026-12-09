@@ -1,12 +1,17 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ]
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// Day grid, or the month / year picker that replaces it (no native <select>:
+// the browser's own dropdown list can't be styled and spills over the popover).
+type PickerMode = 'days' | 'months' | 'years'
 
 function toDisplayDate(isoDate: string): string {
   if (!isoDate) return ''
@@ -74,33 +79,46 @@ export default function CalendarDateField({
     width: 280,
   })
   const [mounted, setMounted] = useState(false)
+  const [mode, setMode] = useState<PickerMode>('days')
+  const yearListRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setMounted(true)
   }, [])
 
+  const updatePopoverPosition = useCallback(() => {
+    if (!buttonRef.current || !popoverRef.current) return
+    const anchor = buttonRef.current.getBoundingClientRect()
+    const popup = popoverRef.current.getBoundingClientRect()
+    const viewportH = window.innerHeight
+    const viewportW = window.innerWidth
+    const margin = 12
+    const desiredWidth = Math.min(320, Math.max(260, anchor.width))
+    const belowTop = anchor.bottom + 6
+    const aboveTop = anchor.top - popup.height - 6
+    const fitsBelow = belowTop + popup.height <= viewportH - margin
+    const top = fitsBelow ? belowTop : Math.max(margin, aboveTop)
+    const left = Math.min(
+      viewportW - desiredWidth - margin,
+      Math.max(margin, anchor.left),
+    )
+    setPopoverStyle({ top, left, width: desiredWidth })
+  }, [])
+
+  // Re-place the popover when its height changes (days ↔ months ↔ years).
+  useEffect(() => {
+    if (open) updatePopoverPosition()
+  }, [open, mode, viewMonth, viewYear, updatePopoverPosition])
+
+  // Year list: bring the selected year into view.
+  useEffect(() => {
+    if (mode !== 'years' || !yearListRef.current) return
+    const selected = yearListRef.current.querySelector<HTMLElement>('[data-selected="true"]')
+    selected?.scrollIntoView({ block: 'center' })
+  }, [mode])
+
   useEffect(() => {
     if (!open) return
-    function updatePopoverPosition() {
-      if (!buttonRef.current || !popoverRef.current) return
-      const anchor = buttonRef.current.getBoundingClientRect()
-      const popup = popoverRef.current.getBoundingClientRect()
-      const viewportH = window.innerHeight
-      const viewportW = window.innerWidth
-      const margin = 12
-      const desiredWidth = Math.min(320, Math.max(260, anchor.width))
-      const belowTop = anchor.bottom + 6
-      const aboveTop = anchor.top - popup.height - 6
-      const fitsBelow = belowTop + popup.height <= viewportH - margin
-      const top = fitsBelow ? belowTop : Math.max(margin, aboveTop)
-      const left = Math.min(
-        viewportW - desiredWidth - margin,
-        Math.max(margin, anchor.left),
-      )
-      setPopoverStyle({ top, left, width: desiredWidth })
-    }
-
-    updatePopoverPosition()
 
     function onDocMouseDown(e: MouseEvent) {
       const target = e.target as Node
@@ -109,7 +127,10 @@ export default function CalendarDateField({
       if (!inRoot && !inPopover) setOpen(false)
     }
     function onEsc(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key !== 'Escape') return
+      // First Esc closes the month/year picker, the next one the calendar.
+      if (mode !== 'days') setMode('days')
+      else setOpen(false)
     }
     function onViewportChange() {
       updatePopoverPosition()
@@ -125,7 +146,7 @@ export default function CalendarDateField({
       window.removeEventListener('resize', onViewportChange)
       window.removeEventListener('scroll', onViewportChange, true)
     }
-  }, [open])
+  }, [open, mode, updatePopoverPosition])
 
   const years = useMemo(() => {
     const result: number[] = []
@@ -154,6 +175,47 @@ export default function CalendarDateField({
     setOpen(false)
   }
 
+  // A whole month is unavailable when it ends before minDate or starts after maxDate.
+  function isMonthDisabled(year: number, month: number): boolean {
+    const first = toIso(year, month, 1)
+    const last = toIso(year, month, new Date(year, month + 1, 0).getDate())
+    if (minIso && last < minIso) return true
+    if (maxIso && first > maxIso) return true
+    return false
+  }
+
+  function isYearDisabled(year: number): boolean {
+    for (let m = 0; m < 12; m += 1) if (!isMonthDisabled(year, m)) return false
+    return true
+  }
+
+  const canGoPrevMonth = viewYear > minYear || viewMonth > 0
+  const canGoNextMonth = viewYear < maxYear || viewMonth < 11
+
+  function shiftMonth(delta: number) {
+    let m = viewMonth + delta
+    let y = viewYear
+    if (m < 0) { m = 11; y -= 1 }
+    if (m > 11) { m = 0; y += 1 }
+    if (y < minYear || y > maxYear) return
+    setViewMonth(m)
+    setViewYear(y)
+  }
+
+  function toggleOpen() {
+    if (!open) {
+      // Open on the selected date's month (or today), showing the day grid.
+      const target = isoToDate(value) ?? new Date()
+      setViewYear(Math.min(maxYear, Math.max(minYear, target.getFullYear())))
+      setViewMonth(target.getMonth())
+      setMode('days')
+    }
+    setOpen(!open)
+  }
+
+  const navButton =
+    'flex h-8 w-8 items-center justify-center rounded-lg text-[#152d5a] transition-colors hover:bg-[#f0f6ff] disabled:cursor-not-allowed disabled:text-[#cbd5e1] disabled:hover:bg-transparent'
+
   return (
     <div className="relative" ref={rootRef}>
       {label && (
@@ -166,7 +228,7 @@ export default function CalendarDateField({
         ref={buttonRef}
         type="button"
         disabled={disabled}
-        onClick={() => setOpen(v => !v)}
+        onClick={toggleOpen}
         className={[
           'flex items-center justify-between gap-2 text-left',
           className ??
@@ -188,27 +250,98 @@ export default function CalendarDateField({
           className="fixed max-w-[calc(100vw-1.5rem)] rounded-xl border border-[#152d5a]/15 bg-white shadow-[0_8px_32px_rgba(21,45,90,0.15)] p-3"
           style={{ top: popoverStyle.top, left: popoverStyle.left, width: popoverStyle.width, zIndex: popoverZIndex }}
         >
-          <div className="grid grid-cols-2 gap-2 mb-3">
-            <select
-              value={viewMonth}
-              onChange={(e) => setViewMonth(Number(e.target.value))}
-              className="bg-white border border-[#152d5a]/20 rounded-lg px-2 py-2 text-xs text-[#152d5a] focus:outline-none focus:border-[#1a4fd6]/60"
+          {/* Header: ‹  Month Year  ›  — click the title to pick a month / year */}
+          <div className="mb-2 flex items-center justify-between gap-1">
+            <button
+              type="button"
+              onClick={() => (mode === 'days' ? shiftMonth(-1) : setViewYear((y) => Math.max(minYear, y - 1)))}
+              disabled={mode === 'days' ? !canGoPrevMonth : viewYear <= minYear || mode === 'years'}
+              className={`${navButton} ${mode === 'years' ? 'invisible' : ''}`}
+              aria-label={mode === 'days' ? 'Previous month' : 'Previous year'}
             >
-              {MONTH_NAMES.map((m, i) => (
-                <option key={m} value={i}>{m}</option>
-              ))}
-            </select>
-            <select
-              value={viewYear}
-              onChange={(e) => setViewYear(Number(e.target.value))}
-              className="bg-white border border-[#152d5a]/20 rounded-lg px-2 py-2 text-xs text-[#152d5a] focus:outline-none focus:border-[#1a4fd6]/60"
+              <span className="material-symbols-outlined text-[20px]">chevron_left</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode(mode === 'days' ? 'months' : mode === 'months' ? 'years' : 'days')}
+              className="inline-flex min-w-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-semibold text-[#152d5a] transition-colors hover:bg-[#f0f6ff]"
+              aria-label="Choose month and year"
             >
-              {years.map((y) => (
-                <option key={y} value={y}>{y}</option>
-              ))}
-            </select>
+              <span className="truncate">
+                {mode === 'days' ? `${MONTH_NAMES[viewMonth]} ${viewYear}` : mode === 'months' ? String(viewYear) : 'Select year'}
+              </span>
+              <span className={`material-symbols-outlined text-[18px] text-[#64748b] transition-transform ${mode !== 'days' ? 'rotate-180' : ''}`}>
+                expand_more
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => (mode === 'days' ? shiftMonth(1) : setViewYear((y) => Math.min(maxYear, y + 1)))}
+              disabled={mode === 'days' ? !canGoNextMonth : viewYear >= maxYear || mode === 'years'}
+              className={`${navButton} ${mode === 'years' ? 'invisible' : ''}`}
+              aria-label={mode === 'days' ? 'Next month' : 'Next year'}
+            >
+              <span className="material-symbols-outlined text-[20px]">chevron_right</span>
+            </button>
           </div>
 
+          {mode === 'months' && (
+            <div className="grid grid-cols-3 gap-1.5">
+              {MONTH_SHORT.map((label, i) => {
+                const selected = i === viewMonth
+                const monthDisabled = isMonthDisabled(viewYear, i)
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={monthDisabled}
+                    onClick={() => { setViewMonth(i); setMode('days') }}
+                    className={`h-10 rounded-lg border text-sm transition-colors ${
+                      selected
+                        ? 'border-[#1a4fd6] bg-[#1a4fd6] font-semibold text-white'
+                        : monthDisabled
+                        ? 'cursor-not-allowed border-[#e2e8f0] bg-[#f8fafc] text-[#cbd5e1]'
+                        : 'border-[#e2e8f0] bg-white text-[#152d5a] hover:border-[#1a4fd6]/40 hover:bg-[#f0f6ff]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {mode === 'years' && (
+            <div ref={yearListRef} className="grid max-h-56 grid-cols-3 gap-1.5 overflow-y-auto pr-0.5">
+              {years.map((y) => {
+                const selected = y === viewYear
+                const yearDisabled = isYearDisabled(y)
+                return (
+                  <button
+                    key={y}
+                    type="button"
+                    data-selected={selected ? 'true' : undefined}
+                    disabled={yearDisabled}
+                    onClick={() => { setViewYear(y); setMode('months') }}
+                    className={`h-10 rounded-lg border text-sm transition-colors ${
+                      selected
+                        ? 'border-[#1a4fd6] bg-[#1a4fd6] font-semibold text-white'
+                        : yearDisabled
+                        ? 'cursor-not-allowed border-[#e2e8f0] bg-[#f8fafc] text-[#cbd5e1]'
+                        : 'border-[#e2e8f0] bg-white text-[#152d5a] hover:border-[#1a4fd6]/40 hover:bg-[#f0f6ff]'
+                    }`}
+                  >
+                    {y}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {mode === 'days' && (
+          <>
           <div className="grid grid-cols-7 gap-1 mb-1">
             {weekday.map((d) => (
               <div key={d} className="text-[10px] text-[#94a3b8] font-semibold text-center py-1">{d}</div>
@@ -243,6 +376,8 @@ export default function CalendarDateField({
               )
             })}
           </div>
+          </>
+          )}
         </div>,
         document.body,
       )}

@@ -72,6 +72,9 @@ export type FlightDetailsData = {
     flightAmountCents: number
     landingSubtotalCents: number
     subtotalCents: number
+    /** Admin discount: checkout invoice (migration 129) or standard flight invoice (migration 130). */
+    discountCents?: number
+    discountReason?: string | null
     advanceAppliedCents: number
     amountDueCents: number
     totalPaidCents: number

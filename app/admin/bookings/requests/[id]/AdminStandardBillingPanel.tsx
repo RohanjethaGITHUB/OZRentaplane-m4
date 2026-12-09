@@ -27,6 +27,7 @@ import {
   type StandardBookingSubmissionMode,
 } from '@/lib/booking/standard-booking-billing'
 import type { FlightRecord } from '@/lib/supabase/booking-types'
+import StandardDiscountField, { parseDiscountInput } from './StandardDiscountField'
 
 export type FlightEvidenceAttachment = {
   id: string
@@ -119,6 +120,8 @@ export default function AdminStandardBillingPanel({
   const [manualPaymentMethod, setManualPaymentMethod] = useState<ManualSettlementMethod>('cash')
   const [waiverReason, setWaiverReason] = useState('')
   const [minimumVdoDecision, setMinimumVdoDecision] = useState<MinimumVdoDecision | ''>('')
+  const [discountInput, setDiscountInput] = useState('')
+  const [discountReason, setDiscountReason] = useState('')
   const lockedHourlyRate = activeBlockTime?.ratePerHour ?? null
   const initialHourlyRate = lockedHourlyRate ?? defaultHourlyRate
   const [hourlyRate, setHourlyRate] = useState(String(initialHourlyRate))
@@ -287,8 +290,18 @@ export default function AdminStandardBillingPanel({
   }
 
   const subtotalCents      = vdoBaseCents + landingSubtotalCents
-  const creditApplicable   = Math.min(customerCreditCents, subtotalCents)
-  const estimatedAmountDue = Math.max(subtotalCents - creditApplicable, 0)
+  // Discount comes off what the customer pays (block time: landing fees +
+  // overage; PAYF: the whole invoice). Not offered when payment is waived.
+  const discountWaived     = billingBranch.kind === 'waived'
+  const discountParse      = discountWaived
+    ? { cents: 0, error: null }
+    : parseDiscountInput(discountInput, subtotalCents)
+  const discountError      = discountParse.error
+  const discountCents      = discountParse.cents
+  const invoiceTotalCents  = subtotalCents - discountCents
+  const creditApplicable   = Math.min(customerCreditCents, invoiceTotalCents)
+  const estimatedAmountDue = Math.max(invoiceTotalCents - creditApplicable, 0)
+  const amountDueBeforeDiscount = Math.max(subtotalCents - Math.min(customerCreditCents, subtotalCents), 0)
 
   function handleSubmit() {
     if (readingsError) {
@@ -315,6 +328,10 @@ export default function AdminStandardBillingPanel({
       setError('Choose whether to bill the minimum or the actual hours before finalising.')
       return
     }
+    if (discountError) {
+      setError(discountError)
+      return
+    }
 
     run(() => finaliseStandardBookingInvoice({
       bookingId,
@@ -326,6 +343,8 @@ export default function AdminStandardBillingPanel({
       manualPaymentMethod: submissionMode === 'mark_paid' ? manualPaymentMethod : undefined,
       waiverReason:   billingBranch.kind === 'waived' ? waiverReason.trim() || undefined : undefined,
       minimumVdoDecision: minimumVdoDecision || undefined,
+      discountCents:  discountCents > 0 ? discountCents : undefined,
+      discountReason: discountCents > 0 ? (discountReason.trim() || undefined) : undefined,
     }))
   }
 
@@ -614,6 +633,24 @@ export default function AdminStandardBillingPanel({
           </div>
 
           {totals && validHourlyRate && (
+            <StandardDiscountField
+              value={discountInput}
+              reason={discountReason}
+              onValueChange={setDiscountInput}
+              onReasonChange={setDiscountReason}
+              disabled={submitState !== 'idle'}
+              waived={discountWaived}
+              error={discountError}
+              discountCents={discountCents}
+              payableBeforeCents={amountDueBeforeDiscount}
+              payableAfterCents={estimatedAmountDue}
+              helperText={activeBlockTime
+                ? 'Taken off what the customer pays — landing fees first, then any overage. Block time hours are not changed. Shown on their invoice.'
+                : 'Taken off the invoice total. Shown to the customer on their invoice and booking page.'}
+            />
+          )}
+
+          {totals && validHourlyRate && (
             <div className="space-y-3">
               {minimumVdoBilling.isBelowMinimum && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 leading-relaxed">
@@ -684,11 +721,20 @@ export default function AdminStandardBillingPanel({
                     </span>
                   </div>
                 )}
+                {discountCents > 0 && (
+                  <div className="flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
+                    <span className="text-xs sm:text-sm text-emerald-700">Discount{discountReason.trim() ? ` (${discountReason.trim()})` : ''}</span>
+                    <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
+                    <span className="text-xs sm:text-sm font-mono tabular-nums text-emerald-700 font-semibold sm:font-normal">
+                      −${(discountCents / 100).toFixed(2)}
+                    </span>
+                  </div>
+                )}
                 <div className="border-t border-[var(--admin-border)] pt-3 flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
                   <span className="text-xs sm:text-sm font-medium text-[var(--admin-text)]">Invoice total</span>
                   <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
                   <span className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#1a4fd6]">
-                    ${(subtotalCents / 100).toFixed(2)}
+                    ${(invoiceTotalCents / 100).toFixed(2)}
                   </span>
                 </div>
                 {creditApplicable > 0 && (

@@ -444,10 +444,22 @@ export function AdminFlightDetailsModal({
                       </span>
                     </div>
 
+                    {/* Discount given by the admin (migration 130) */}
+                    {(data.pricing.discountCents ?? 0) > 0 && (
+                      <div className="flex items-center justify-between py-1 text-emerald-800 font-medium">
+                        <span>
+                          Discount{data.pricing.discountReason ? ` (${data.pricing.discountReason})` : ''}:
+                        </span>
+                        <span className="font-mono font-bold tabular-nums">
+                          -{formatCurrency(data.pricing.discountCents ?? 0)}
+                        </span>
+                      </div>
+                    )}
+
                     {/* Subtotal to Pay */}
                     <div className="flex items-center justify-between border-t border-slate-200 pt-2 font-medium">
                       <span className="text-slate-800 font-semibold">
-                        Subtotal to Pay (Landing Fees{data.pricing.blockTimeDetails?.overageHours ? ' + Overage' : ''}):
+                        Subtotal to Pay (Landing Fees{data.pricing.blockTimeDetails?.overageHours ? ' + Overage' : ''}{(data.pricing.discountCents ?? 0) > 0 ? ' − Discount' : ''}):
                       </span>
                       <span className="font-mono font-black tabular-nums text-slate-900">
                         {formatCurrency(data.pricing.subtotalCents)}
@@ -485,9 +497,23 @@ export function AdminFlightDetailsModal({
                       </span>
                     </div>
 
+                    {/* Discount given by the admin (migration 129) */}
+                    {(data.pricing.discountCents ?? 0) > 0 && (
+                      <div className="flex items-center justify-between py-1 text-emerald-800 font-medium">
+                        <span>
+                          Discount{data.pricing.discountReason ? ` (${data.pricing.discountReason})` : ''}:
+                        </span>
+                        <span className="font-mono font-bold tabular-nums">
+                          -{formatCurrency(data.pricing.discountCents ?? 0)}
+                        </span>
+                      </div>
+                    )}
+
                     {/* Subtotal */}
                     <div className="flex items-center justify-between border-t border-slate-200 pt-2 font-medium">
-                      <span className="text-slate-800 font-semibold">Subtotal (Flight + Landings):</span>
+                      <span className="text-slate-800 font-semibold">
+                        {(data.pricing.discountCents ?? 0) > 0 ? 'Subtotal (Flight + Landings − Discount):' : 'Subtotal (Flight + Landings):'}
+                      </span>
                       <span className="font-mono font-black tabular-nums text-slate-900">
                         {formatCurrency(data.pricing.subtotalCents)}
                       </span>

@@ -419,7 +419,10 @@ export default async function CustomerBillingPage({
     }
 
     const receiptUrl = submission?.receipt_storage_path ? receiptUrlMap.get(submission.receipt_storage_path) ?? null : null
-    const amountCents = Number(inv.subtotal_cents || inv.checkout_calculated_amount_cents || inv.total_paid_cents || 25000)
+    // subtotal_cents is the total after any admin discount and can be a real $0.
+    const amountCents = inv.subtotal_cents != null
+      ? Number(inv.subtotal_cents)
+      : Number(inv.checkout_calculated_amount_cents || inv.total_paid_cents || 25000)
 
     const ledgerMethod =
       (inv.id ? ledgerMethodByInvoiceId.get(inv.id) : null) ||

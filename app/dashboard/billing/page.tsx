@@ -167,6 +167,7 @@ export default async function CustomerBillingPage() {
           checkout_outcome, checkout_completed_at, vdo_reading,
           checkout_duration_hours, checkout_rate_cents_per_hour,
           checkout_calculated_amount_cents, checkout_landing_subtotal_cents,
+          discount_cents, discount_reason,
           stripe_payment_intent_id
         `)
         .or(`customer_id.eq.${user.id},booking_id.in.(${userBookingIds.join(',')})`)
@@ -180,6 +181,7 @@ export default async function CustomerBillingPage() {
           checkout_outcome, checkout_completed_at, vdo_reading,
           checkout_duration_hours, checkout_rate_cents_per_hour,
           checkout_calculated_amount_cents, checkout_landing_subtotal_cents,
+          discount_cents, discount_reason,
           stripe_payment_intent_id
         `)
         .eq('customer_id', user.id)
@@ -268,7 +270,12 @@ export default async function CustomerBillingPage() {
     else if (isSettled) settlementType = 'ADMIN_SETTLEMENT'
     else if (status === 'REFUNDED') settlementType = 'REFUND'
 
-    const totalCents = Number(ci.subtotal_cents || (ci.checkout_calculated_amount_cents ?? 25000))
+    // subtotal_cents is the invoice total after any admin discount; it can be
+    // a genuine $0 (full discount), so only fall back when it is missing.
+    const discountCents = Number((ci as any).discount_cents ?? 0)
+    const totalCents = ci.subtotal_cents != null
+      ? Number(ci.subtotal_cents)
+      : Number(ci.checkout_calculated_amount_cents ?? 25000)
     const paidCents = isWaived ? 0 : isPaid ? totalCents : Number(ci.total_paid_cents || 0)
     const amount = totalCents / 100
     const paidAmount = paidCents / 100
@@ -328,8 +335,8 @@ export default async function CustomerBillingPage() {
       aircraftModel: aircraftName,
       serviceType: 'checkout',
       date: ci.paid_at || ci.created_at || b?.scheduled_start || new Date().toISOString(),
-      amount: amount > 0 ? amount : 250.0,
-      paidAmount: isWaived ? 0 : paidAmount > 0 ? paidAmount : isPaid ? 250.0 : 0,
+      amount: amount > 0 || discountCents > 0 ? amount : 250.0,
+      paidAmount: isWaived ? 0 : paidAmount > 0 ? paidAmount : isPaid && discountCents === 0 ? 250.0 : 0,
       outstandingAmount: isWaived ? 0 : outstandingAmount,
       currency: 'AUD',
       status,
@@ -343,9 +350,16 @@ export default async function CustomerBillingPage() {
       items: [
         {
           description: `Checkout Flight Assessment (${vdoHours.toFixed(1)} hr)`,
-          amount: Math.round((amount - landingFee) * 100) / 100,
+          // Before the discount, so hire + landing − discount = total.
+          amount: Math.round((amount - landingFee + discountCents / 100) * 100) / 100,
         },
         ...(landingFee > 0 ? [{ description: 'Airport landing charge', amount: landingFee }] : []),
+        ...(discountCents > 0
+          ? [{
+              description: `Discount${(ci as any).discount_reason ? ` — ${(ci as any).discount_reason}` : ''}`,
+              amount: -Math.round(discountCents) / 100,
+            }]
+          : []),
       ],
       subtotal,
       gst,
@@ -418,6 +432,20 @@ export default async function CustomerBillingPage() {
   }
 
   // B. Standard Rental Booking Invoices
+  // Admin discounts on booking invoices (migration 130). Separate query,
+  // errors ignored, so the page still loads if the column is not there yet.
+  const bookingDiscountById = new Map<string, { cents: number; reason: string | null }>()
+  {
+    const { data: discountRows } = await createAdminClient()
+      .from('booking_invoices')
+      .select('id, discount_cents, discount_reason')
+      .eq('customer_id', user.id)
+      .gt('discount_cents', 0)
+    for (const row of (discountRows ?? []) as Array<{ id: string; discount_cents: number | null; discount_reason: string | null }>) {
+      bookingDiscountById.set(row.id, { cents: Number(row.discount_cents ?? 0), reason: row.discount_reason ?? null })
+    }
+  }
+
   for (const bi of bkgInvoicesByUser ?? []) {
     if (bi.booking_id) seenBookingIds.add(bi.booking_id)
     const b = bi.booking_id ? bookingMap.get(bi.booking_id) : null
@@ -541,13 +569,24 @@ export default async function CustomerBillingPage() {
       provider: paymentMethod === 'card' ? 'Stripe' : undefined,
       pdfUrl: (isPaid || isSettled || isWaived) ? (bi.booking_id ? `/dashboard/bookings/${bi.booking_id}/invoice` : null) : null,
       payUrl: `/dashboard/bookings/${bi.booking_id}#payment`,
-      items: [
-        {
-          description: `Flight rental (${vdoHours.toFixed(1)} hr)`,
-          amount: Math.round((amount - landingFee) * 100) / 100,
-        },
-        ...(landingFee > 0 ? [{ description: 'Airport landing charge', amount: landingFee }] : []),
-      ],
+      items: (() => {
+        const discount = bookingDiscountById.get(bi.id)
+        const discountDollars = discount ? discount.cents / 100 : 0
+        return [
+          {
+            description: `Flight rental (${vdoHours.toFixed(1)} hr)`,
+            // Before the discount, so hire + landing − discount = total.
+            amount: Math.round((amount - landingFee + discountDollars) * 100) / 100,
+          },
+          ...(landingFee > 0 ? [{ description: 'Airport landing charge', amount: landingFee }] : []),
+          ...(discountDollars > 0
+            ? [{
+                description: `Discount${discount?.reason ? ` — ${discount.reason}` : ''}`,
+                amount: -discountDollars,
+              }]
+            : []),
+        ]
+      })(),
       subtotal,
       gst,
       total: amount,
@@ -838,6 +877,21 @@ export default async function CustomerBillingPage() {
     }
   }
 
+  // Admin discounts on block-time flight invoices (migration 130). Separate
+  // query, errors ignored. invoices stores dollars.
+  const btDiscountById = new Map<string, { amount: number; reason: string | null }>()
+  {
+    const { data: btDiscountRows } = await supabase
+      .from('invoices')
+      .select('id, discount_amount, discount_reason')
+      .eq('user_id', user.id)
+      .eq('billing_mode', 'block_time')
+      .gt('discount_amount', 0)
+    for (const row of (btDiscountRows ?? []) as Array<{ id: string; discount_amount: number | null; discount_reason: string | null }>) {
+      btDiscountById.set(row.id, { amount: Number(row.discount_amount ?? 0), reason: row.discount_reason ?? null })
+    }
+  }
+
   for (const [bookingId, group] of Array.from(blockTimeFlightGroups.entries())) {
     const li = group.landingInvoices[0] || null
     const ov = group.overageInvoices[0] || null
@@ -903,14 +957,25 @@ export default async function CustomerBillingPage() {
       const ovHours = bkgUsage?.overflow_hours ? Number(bkgUsage.overflow_hours).toFixed(1) : ''
       items.push({
         description: ovHours ? `Flight hour overage (${ovHours} hrs)` : 'Flight hour overage settlement',
-        amount: Math.round(Number(ov.total || 0) * 100) / 100,
+        // Before any discount; the discount line below brings it to the total.
+        amount: Math.round((Number(ov.total || 0) + (btDiscountById.get(ov.id)?.amount ?? 0)) * 100) / 100,
       })
     }
     if (li) {
       items.push({
         description: 'Airport landing charge',
-        amount: Math.round(Number(li.total || 0) * 100) / 100,
+        amount: Math.round((Number(li.total || 0) + (btDiscountById.get(li.id)?.amount ?? 0)) * 100) / 100,
       })
+    }
+    {
+      const groupDiscount = allInvs.reduce((sum, inv) => sum + (btDiscountById.get(inv.id)?.amount ?? 0), 0)
+      if (groupDiscount > 0) {
+        const reason = allInvs.map((inv) => btDiscountById.get(inv.id)?.reason).find(Boolean)
+        items.push({
+          description: `Discount${reason ? ` — ${reason}` : ''}`,
+          amount: -Math.round(groupDiscount * 100) / 100,
+        })
+      }
     }
 
     const paidAtDate = primaryInv.paid_at || allInvs.find((inv) => inv.paid_at)?.paid_at || primaryInv.created_at

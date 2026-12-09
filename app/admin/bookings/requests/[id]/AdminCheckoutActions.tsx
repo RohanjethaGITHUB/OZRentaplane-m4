@@ -162,6 +162,9 @@ export default function AdminCheckoutActions({
   // balance) until the admin edits it; the rest of the VDO is invoiced.
   const [blockHoursInput, setBlockHoursInput] = useState('')
   const [blockHoursEdited, setBlockHoursEdited] = useState(false)
+  // Discount in dollars taken off the invoice total (migration 129).
+  const [discountInput, setDiscountInput] = useState('')
+  const [discountReason, setDiscountReason] = useState('')
   const [waiverReason, setWaiverReason] = useState('')
   const [hourlyRate, setHourlyRate] = useState(String(CHECKOUT_RATE_PER_HOUR))
   const [adminNote, setAdminNote] = useState('')
@@ -242,6 +245,8 @@ export default function AdminCheckoutActions({
     setDeductBlockTime(false)
     setBlockHoursInput('')
     setBlockHoursEdited(false)
+    setDiscountInput('')
+    setDiscountReason('')
     setError(null)
     setLandingRows([newLandingRow(defaultAirportId)])
   }
@@ -263,6 +268,8 @@ export default function AdminCheckoutActions({
     setDeductBlockTime(false)
     setBlockHoursInput('')
     setBlockHoursEdited(false)
+    setDiscountInput('')
+    setDiscountReason('')
     setError(null)
   }
 
@@ -353,7 +360,27 @@ export default function AdminCheckoutActions({
   const promoChargesLanding = promoActive && promoLandingMode === 'charge'
   const landingOnlyInvoice  = promoChargesLanding || (deductActive && shortfallHours === 0)
   const promoDiscountCents  = promoActive ? vdoBaseCents + (promoChargesLanding ? 0 : landingSubtotalCents) : 0
-  const finalAmountCents    = paymentWaived ? 0 : vdoBaseCents + landingSubtotalCents - promoDiscountCents
+  const totalBeforeDiscount = paymentWaived ? 0 : vdoBaseCents + landingSubtotalCents - promoDiscountCents
+  // Discount: not with payment waived or the free checkout (use "Charge normally").
+  const discountAllowed     = !paymentWaived && !promoActive
+  const discountTyped       = discountInput.trim()
+  let discountError: string | null = null
+  let discountCents = 0
+  if (discountAllowed && discountTyped !== '') {
+    const amount = Number(discountTyped)
+    if (!Number.isFinite(amount) || amount < 0) {
+      discountError = 'Enter a discount amount in dollars, e.g. 9 or 1.50.'
+    } else if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6) {
+      discountError = 'Discount can only have 2 decimal places (cents).'
+    } else {
+      discountCents = Math.round(amount * 100)
+      if (discountCents > totalBeforeDiscount) {
+        discountError = `Discount cannot be more than the invoice total (${'$'}${(totalBeforeDiscount / 100).toFixed(2)}).`
+        discountCents = 0
+      }
+    }
+  }
+  const finalAmountCents    = totalBeforeDiscount - discountCents
   const creditApplicable    = Math.min(customerCreditCents, finalAmountCents)
   const estimatedAmountDue  = Math.max(finalAmountCents - creditApplicable, 0)
   const outcomeSupportsWaiver = confirmingOutcome !== null && confirmingOutcome !== 'cleared_to_fly'
@@ -364,6 +391,7 @@ export default function AdminCheckoutActions({
 
     if (readingsError) { setError(readingsError); return }
     if (blockHoursError) { setError(blockHoursError); return }
+    if (discountError) { setError(discountError); return }
     if (!validHourlyRate) { setError('Hourly rate must be a positive number.'); return }
     if (!hasValidLandingRow || hasIncompleteLandingRows) { setError('Add at least one complete landing row before submitting.'); return }
     if (!paymentWaived && mode === 'mark_paid') {
@@ -397,6 +425,8 @@ export default function AdminCheckoutActions({
       promoChargeLandingFees: promoChargesLanding || undefined,
       deductBlockTime:     deductActive || undefined,
       blockTimeHours:      customBlockHours ?? undefined,
+      discountCents:       discountCents > 0 ? discountCents : undefined,
+      discountReason:      discountCents > 0 ? (discountReason.trim() || undefined) : undefined,
       manualPayment: !paymentWaived && mode === 'mark_paid'
         ? {
             paymentMethod: manualPaymentMethod,
@@ -877,6 +907,7 @@ export default function AdminCheckoutActions({
                       })}
                     </div>
                   </div>
+
                 </div>
 
                 <div className="bg-white px-3.5 py-4 sm:px-5 sm:py-5 md:sticky md:top-4">
@@ -901,6 +932,12 @@ export default function AdminCheckoutActions({
                     <span className="text-xs sm:text-sm text-gray-500">Landing charges</span>
                     <span className="text-xs sm:text-sm font-medium text-gray-900 tabular-nums flex-shrink-0">${(landingSubtotalCents / 100).toFixed(2)}</span>
                   </div>
+                  {discountCents > 0 && (
+                    <div className="flex items-baseline justify-between gap-2 py-1.5">
+                      <span className="text-xs sm:text-sm text-emerald-700">Discount{discountReason.trim() ? ` (${discountReason.trim()})` : ''}</span>
+                      <span className="text-xs sm:text-sm font-medium text-emerald-700 tabular-nums flex-shrink-0">−{money(discountCents)}</span>
+                    </div>
+                  )}
                   {promoActive && (
                     <div className="flex items-baseline justify-between gap-2 py-1.5">
                       <span className="text-xs sm:text-sm text-amber-700">
@@ -1033,6 +1070,76 @@ export default function AdminCheckoutActions({
                 </div>
               )}
 
+              {/* ── Discount (optional) — its own block, under the block time hours ── */}
+              {validHourlyRate && vdoReading != null && (
+                <div className="border-t border-gray-200 px-3.5 py-4 sm:px-5">
+                  <div className={`rounded-xl border p-3.5 sm:p-4 ${discountCents > 0 ? 'border-emerald-300 bg-emerald-50/60' : 'border-gray-200 bg-white'}`}>
+                    <p className="text-sm font-semibold text-[#152d5a]">
+                      Discount <span className="font-normal text-gray-400">(optional)</span>
+                    </p>
+                    {discountAllowed ? (
+                      <>
+                        <p className="mb-2.5 mt-0.5 text-xs text-gray-500">
+                          Taken off the invoice total. Shown to the customer on their invoice and booking page.
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-[180px_minmax(0,1fr)]">
+                          <label className={`flex items-center rounded-lg border bg-white px-3 ${discountError ? 'border-rose-300' : 'border-gray-200 focus-within:border-[#152d5a]/40'}`}>
+                            <span className="shrink-0 whitespace-nowrap text-sm text-gray-400">−$</span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="0.01"
+                              placeholder="0.00"
+                              value={discountInput}
+                              onChange={(e) => {
+                                setDiscountInput(e.target.value)
+                                // amounts change — drop any half-filled manual payment
+                                setShowManualPaymentFields(false)
+                                setManualAmount('')
+                                setSubmissionConfirmation(null)
+                              }}
+                              disabled={isPending}
+                              aria-label="Discount amount in dollars"
+                              className="w-full min-w-0 border-0 bg-transparent px-1.5 py-2.5 text-sm text-gray-900 focus:outline-none"
+                            />
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={120}
+                            placeholder="Reason (optional), e.g. loyalty discount"
+                            value={discountReason}
+                            onChange={(e) => setDiscountReason(e.target.value)}
+                            disabled={isPending || discountCents === 0}
+                            aria-label="Discount reason"
+                            className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#152d5a]/40 focus:outline-none disabled:bg-gray-50"
+                          />
+                        </div>
+                        {discountError ? (
+                          <p className="mt-2 text-xs font-medium text-rose-700">{discountError}</p>
+                        ) : discountCents > 0 ? (
+                          <p className="mt-2 text-sm text-emerald-800">
+                            Customer pays <span className="font-semibold tabular-nums">{money(Math.max(finalAmountCents - creditApplicable, 0))}</span> instead of{' '}
+                            <span className="tabular-nums line-through decoration-emerald-800/50">
+                              {money(Math.max(totalBeforeDiscount - Math.min(customerCreditCents, totalBeforeDiscount), 0))}
+                            </span>.
+                          </p>
+                        ) : null}
+                        {hasFreeCheckoutCredit && discountCents > 0 ? (
+                          <p className="mt-1 text-xs text-gray-500">The pilot&apos;s Black Friday free checkout stays available for a later checkout.</p>
+                        ) : null}
+                      </>
+                    ) : (
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        {paymentWaived
+                          ? 'Not needed — payment is waived.'
+                          : 'Not available with the Black Friday free checkout. Tick "Charge normally instead" to give a discount.'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* ── What happens when you submit ── */}
               {validHourlyRate && vdoReading != null && hasValidLandingRow && !hasIncompleteLandingRows && (
                 <div className="border-t border-gray-200 px-3.5 py-4 sm:px-5">
@@ -1073,6 +1180,12 @@ export default function AdminCheckoutActions({
                               .join(' + ')}{' '}
                             = <span className="font-semibold tabular-nums">{money(landingSubtotalCents)}</span>
                           </li>
+                          {discountCents > 0 ? (
+                            <li className="text-emerald-800">
+                              • Discount: <span className="font-semibold tabular-nums">−{money(discountCents)}</span>
+                              {discountReason.trim() ? ` (${discountReason.trim()})` : ''} — shown on the customer&apos;s invoice.
+                            </li>
+                          ) : null}
                           {creditApplicable > 0 ? (
                             <li>• {money(creditApplicable)} of the customer&apos;s account credit is used.</li>
                           ) : null}
@@ -1209,8 +1322,8 @@ export default function AdminCheckoutActions({
                       Settle with Black Friday free checkout ($0)
                     </LoadingButtonContent>
                   </button>
-                ) : (promoChargesLanding || deductActive) && estimatedAmountDue === 0 ? (
-                  // Account credit covers the landing fees — nothing left to collect.
+                ) : (promoChargesLanding || deductActive || discountCents > 0) && validHourlyRate && vdoReading != null && estimatedAmountDue === 0 ? (
+                  // Block time / discount / account credit cover everything — nothing left to collect.
                   <button
                     type="button"
                     onClick={handleSaveAndSendInvoice}
@@ -1218,7 +1331,7 @@ export default function AdminCheckoutActions({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#152d5a] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#102243] disabled:opacity-50"
                   >
                     <LoadingButtonContent loading={isPending} loadingLabel="Saving…">
-                      {deductActive
+                      {deductActive || discountCents > 0
                         ? 'Complete checkout (nothing left to pay)'
                         : 'Complete checkout (landing fees paid from account credit)'}
                     </LoadingButtonContent>
