@@ -4431,6 +4431,9 @@ export async function finaliseStandardBookingInvoice(input: {
 
   if (billingMode === 'block_time') {
     let landingFeesTotal = 0
+    // One invoice line per airport (the drawdown RPC writes a single combined
+    // "Landing Fee" line; it is split after the drawdown below).
+    const landingLineRows: { label: string; count: number; unitCents: number }[] = []
     const landingCharges = input.landingCharges ?? []
     // Array (not a JSON string): the fallback RPC reads it as a jsonb array.
     const landingChargesJson = landingCharges.length ? toLandingChargesJson(landingCharges) : null
@@ -4438,7 +4441,7 @@ export async function finaliseStandardBookingInvoice(input: {
       const airportIds = Array.from(new Set(landingCharges.map((row) => row.airportId)))
       const { data: airports, error: airportsErr } = await supabase
         .from('airports')
-        .select('id, is_active, default_landing_fee_cents')
+        .select('id, is_active, default_landing_fee_cents, icao_code, name')
         .in('id', airportIds)
       if (airportsErr) {
         throw new Error('Failed to calculate landing fees for block time billing.')
@@ -4462,6 +4465,12 @@ export async function finaliseStandardBookingInvoice(input: {
           throw new Error(`Invalid landing fee for airport: ${row.airportId}`)
         }
         landingFeesTotal += (unitAmountCents * row.landingCount) / 100
+        const airportInfo = airport as { icao_code?: string | null; name?: string | null }
+        landingLineRows.push({
+          label: [airportInfo.icao_code, airportInfo.name].filter(Boolean).join(' · ') || 'Airport',
+          count: row.landingCount,
+          unitCents: unitAmountCents,
+        })
       }
 
       landingFeesTotal = Math.round(landingFeesTotal * 100) / 100
@@ -4830,6 +4839,43 @@ export async function finaliseStandardBookingInvoice(input: {
           .eq('type', 'flight_hours')
       } catch (zeroErr) {
         console.warn('[finaliseStandardBookingInvoice] Failed to zero out zero-fee usage invoice:', zeroErr)
+      }
+    }
+
+    // Split the RPC's single combined landing line into one line per airport
+    // (e.g. YSBK 1 × $28.95 and YSCN 1 × $20.95 instead of 1 × $49.90).
+    // New lines are inserted before the old one is removed, so a failure never
+    // leaves the invoice without landing lines. Totals are unchanged.
+    if (drawdown.out_landing_invoice_id && landingLineRows.length > 0) {
+      const splitSumCents = landingLineRows.reduce((sum, r) => sum + r.unitCents * r.count, 0)
+      if (splitSumCents === Math.round(landingFeesTotal * 100)) {
+        try {
+          const adminDb = createAdminClient()
+          const { data: oldLandingLines, error: oldLinesErr } = await adminDb
+            .from('invoice_line_items')
+            .select('id')
+            .eq('invoice_id', drawdown.out_landing_invoice_id)
+            .eq('type', 'landing_fee')
+          if (oldLinesErr) throw new Error(oldLinesErr.message)
+          const { error: insertErr } = await adminDb
+            .from('invoice_line_items')
+            .insert(landingLineRows.map((r, index) => ({
+              invoice_id: drawdown.out_landing_invoice_id,
+              type: 'landing_fee',
+              description: `Landing Fee — ${r.label}`,
+              quantity: r.count,
+              unit_price: r.unitCents / 100,
+              amount: (r.unitCents * r.count) / 100,
+              display_order: 2 + index,
+            })))
+          if (insertErr) throw new Error(insertErr.message)
+          const oldIds = (oldLandingLines ?? []).map((line: { id: string }) => line.id)
+          if (oldIds.length > 0) {
+            await adminDb.from('invoice_line_items').delete().in('id', oldIds)
+          }
+        } catch (splitErr) {
+          console.warn('[finaliseStandardBookingInvoice] Failed to split landing fee lines per airport:', splitErr)
+        }
       }
     }
 

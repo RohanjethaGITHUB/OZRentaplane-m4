@@ -83,6 +83,9 @@ export default async function AdminPostFlightReviewDetailPage({ params }: { para
   }
 
   if (!record) {
+    // Checkout flights (and bookings billed without a customer post-flight
+    // submission) have no flight_records row — show the booking page instead.
+    if (booking) redirect(`/admin/bookings/requests/${booking.id}`)
     return <div className="p-10 text-[var(--admin-text)]">Flight record not found.</div>
   }
 

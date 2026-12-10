@@ -1,5 +1,7 @@
 'use client'
 
+import SharedTimeSelect from '@/components/ui/TimeSelect'
+
 import type { FormEvent } from 'react'
 import { useEffect, useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
@@ -164,33 +166,14 @@ function TimeSelect({
   onChange: (v: string) => void
 }) {
   return (
-    <div className="relative">
-      <select
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className={`
-          w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 appearance-none transition-colors
-          focus:border-[#152d5a] focus:outline-none focus:ring-1 focus:ring-[#152d5a]
-          ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:border-slate-300'}
-        `}
-      >
-        <option value="" disabled>
-          {placeholder}
-        </option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <span
-        className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none"
-        style={{ fontVariationSettings: "'wght' 300" }}
-      >
-        expand_more
-      </span>
-    </div>
+    <SharedTimeSelect
+      value={value}
+      options={options}
+      disabled={disabled}
+      placeholder={placeholder}
+      onChange={onChange}
+      buttonClassName="rounded-lg border border-slate-300 px-3 py-2.5 focus:border-[#152d5a] focus:ring-1 focus:ring-[#152d5a]"
+    />
   )
 }
 

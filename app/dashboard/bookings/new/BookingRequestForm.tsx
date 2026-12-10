@@ -8,6 +8,7 @@ import {
   useRef,
 } from "react";
 import Link from "next/link";
+import SharedTimeSelect from "@/components/ui/TimeSelect";
 import { useRouter } from "next/navigation";
 import { createBooking } from "@/app/actions/booking";
 import {
@@ -252,39 +253,13 @@ function TimeSelect({
   onChange: (v: string) => void;
 }) {
   return (
-    <div className="relative">
-      <select
-        value={value}
-        disabled={disabled}
-        onFocus={(e) => {
-          if (!value) e.currentTarget.selectedIndex = 0;
-        }}
-        onChange={(e) => onChange(e.target.value)}
-        className={`
-          w-full pl-4 pr-9 py-3 bg-white border border-[#d1d5db]
-          focus:border-[#1a4fd6] focus:ring-2 focus:ring-[#1a4fd6]/20 focus:outline-none rounded-xl
-          text-sm transition-colors appearance-none
-          shadow-sm
-          ${disabled ? "opacity-40 cursor-not-allowed text-[#94a3b8]" : "cursor-pointer text-[#152d5a] hover:border-[#cbd5e1]"}
-          ${!value ? "text-[#94a3b8]" : ""}
-        `}
-      >
-        <option value="" disabled>
-          {placeholder}
-        </option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <span
-        className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-base pointer-events-none"
-        style={{ fontVariationSettings: "'wght' 300" }}
-      >
-        expand_more
-      </span>
-    </div>
+    <SharedTimeSelect
+      value={value}
+      options={options}
+      disabled={disabled}
+      placeholder={placeholder}
+      onChange={onChange}
+    />
   );
 }
 

@@ -1091,23 +1091,51 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
           const landingWaived = landingInvoice?.status === 'waived'
           const allSettled = !landingAwaiting && !overageAwaiting
 
+          // Hours used from the package. After finalisation the usage line is
+          // merged into the landing fee invoice, so it is shown as hours (never
+          // as a $ amount "paid via package").
+          const usageHours = Number(usageLine?.quantity) || 0
+          const overageLine = (overageInvoice?.invoice_line_items ?? []).find(
+            (line) => line.type === 'overflow_hours' || line.type === 'flight_hours',
+          )
+          const overageHours = Number(overageLine?.quantity) || 0
+          const totalHours = Math.round((usageHours + overageHours) * 100) / 100
+          const packageRate =
+            Number(overageLine?.unit_price) ||
+            Number(usageLine?.unit_price) ||
+            activeBlockTime?.ratePerHour ||
+            0
+          const statusText = (status: string) =>
+            status === 'paid' ? 'Paid'
+              : status === 'awaiting' ? 'Awaiting payment'
+              : status === 'bank_transfer_pending_review' ? 'Bank transfer under review'
+              : status === 'waived' ? 'Waived'
+              : status.replace(/_/g, ' ')
+          const amountWithDiscount = (invoice: BlockTimeInvoiceRow) => {
+            const total = Number(invoice.total || 0)
+            const d = blockTimeDiscountById.get(invoice.id)
+            return d && d.amount > 0
+              ? `$${(total + d.amount).toFixed(2)} − $${d.amount.toFixed(2)} discount = $${total.toFixed(2)}`
+              : `$${total.toFixed(2)}`
+          }
+
           const detailLines: { label: string; value: string }[] = []
-          if (usageInvoice) {
+          if (usageHours > 0 || usageInvoice) {
             detailLines.push({
-              label: `Block time usage (${usageInvoice.invoice_number})`,
-              value: `$${Number(usageInvoice.total).toFixed(2)} · ${usageInvoice.status === 'paid' ? 'Paid via package' : usageInvoice.status}`,
+              label: 'Hours from block time package',
+              value: `${usageHours.toFixed(1)} hrs deducted · $0.00 to pay`,
             })
           }
           if (overageInvoice) {
             detailLines.push({
               label: `Overage (${overageInvoice.invoice_number})`,
-              value: `$${Number(overageInvoice.total).toFixed(2)}${discountSuffix(overageInvoice.id)} · ${overageInvoice.status}`,
+              value: `${overageHours > 0 ? `${overageHours.toFixed(1)} hrs · ` : ''}${amountWithDiscount(overageInvoice)} · ${statusText(overageInvoice.status)}`,
             })
           }
           if (landingInvoice) {
             detailLines.push({
               label: `Landing fees (${landingInvoice.invoice_number})`,
-              value: `$${Number(landingInvoice.total).toFixed(2)}${discountSuffix(landingInvoice.id)} · ${landingInvoice.status}`,
+              value: `${amountWithDiscount(landingInvoice)} · ${statusText(landingInvoice.status)}`,
             })
           }
           {
@@ -1119,17 +1147,17 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
               const reason = btDiscounts.map((d) => d.reason).find(Boolean)
               detailLines.push({
                 label: 'Discount given',
-                value: `−$${btDiscountTotal.toFixed(2)}${reason ? ` · ${reason}` : ''} (landing fees first, then overage)`,
+                value: `−$${btDiscountTotal.toFixed(2)}${reason ? ` · ${reason}` : ''}${overageInvoice && landingInvoice ? ' (landing fees first, then overage)' : ''}`,
               })
             }
           }
 
           return {
-            hourlyRateLabel: usageLine
-              ? `$${Number(usageLine.unit_price).toFixed(2)}/hr`
-              : '—',
-            vdoDurationLabel: usageLine
-              ? `${Number(usageLine.quantity).toFixed(1)} hrs`
+            hourlyRateLabel: packageRate > 0
+              ? `$${packageRate.toFixed(2)}/hr (block time rate)`
+              : 'Block time',
+            vdoDurationLabel: totalHours > 0
+              ? `${totalHours.toFixed(1)} hrs`
               : 'Not recorded',
             totalChargedLabel: `$${blockTimeInvoices.reduce((sum, invoice) => sum + Number(invoice.total || 0), 0).toFixed(2)}`,
             isWaived: false,

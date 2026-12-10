@@ -138,11 +138,15 @@ function BookingRow({
   const checkoutLifecycleLabel = getCheckoutLifecycleLabel(booking)
 
   // Navigate to post-flight review/refund console if pending refund exists or post-flight settled
+  // Checkout flights have no post-flight record, so they always open the
+  // booking page (checkout record, invoice, discount).
   const rowHref =
-    booking.has_pending_refund ||
-    booking.status === 'pending_post_flight_review' ||
-    booking.status === 'completed' ||
-    booking.status === 'post_flight_approved'
+    booking.booking_type !== 'checkout' && (
+      booking.has_pending_refund ||
+      booking.status === 'pending_post_flight_review' ||
+      booking.status === 'completed' ||
+      booking.status === 'post_flight_approved'
+    )
       ? `/admin/bookings/post-flight/${booking.id}`
       : `/admin/bookings/requests/${booking.id}`
 
