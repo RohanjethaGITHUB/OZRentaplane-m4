@@ -66,7 +66,7 @@ export default function PromotionCustomerPanel({ customerId }: { customerId: str
         <h4 className="text-[13px] font-semibold uppercase tracking-[0.05em] text-[#152d5a]">Bonus hours &amp; free checkout</h4>
       </div>
       <p className="mt-1 text-xs text-[#4b6390]">
-        Black Friday extras for this customer, plus case-by-case hours you agree with them directly (not advertised).
+        Campaign extras for this customer, plus case-by-case hours you agree with them directly (not advertised).
       </p>
 
       {loadError ? <p className="mt-4 text-sm text-red-700">{loadError}</p> : null}
@@ -176,7 +176,7 @@ export default function PromotionCustomerPanel({ customerId }: { customerId: str
                 {summary.grants.map((g) => (
                   <li key={g.id} className="flex justify-between gap-3 text-xs text-[#4b6390]">
                     <span>
-                      {g.source === 'promotion' ? 'Black Friday bonus' : g.reason} · {g.package_name ?? 'Package'} · {shortDate(g.created_at)}
+                      {g.source === 'promotion' ? 'Campaign bonus' : g.reason} · {g.package_name ?? 'Package'} · {shortDate(g.created_at)}
                     </span>
                     <span className="font-semibold text-amber-700">+{g.hours} h</span>
                   </li>

@@ -1971,7 +1971,7 @@ export async function markCheckoutOutcome(input: {
   paymentWaived?:       boolean
   waiverReason?:        string
   suppressPaymentRequestEmail?: boolean
-  // Promotion: when the pilot holds a free checkout credit (Black Friday block
+  // Promotion: when the pilot holds a free checkout credit (campaign block
   // time purchase) it is applied automatically. true = charge normally instead.
   skipPromoCredit?: boolean
   // Promotion free checkout: true = aircraft hire free but landing fees still
@@ -2215,7 +2215,7 @@ export async function markCheckoutOutcome(input: {
       console.error('[markCheckoutOutcome] apply_checkout_credit_to_booking failed (invoice left as issued)', creditErr)
       if (input.promoChargeLandingFees) {
         throw new Error(
-          'The checkout outcome was recorded, but the Black Friday free checkout could not be applied ' +
+          'The checkout outcome was recorded, but the free checkout offer could not be applied ' +
           `(${creditErr.message}). Run migration 121_free_checkout_landing_fee_option.sql, then refresh this page.`,
         )
       }
@@ -2250,7 +2250,7 @@ export async function markCheckoutOutcome(input: {
   const historyNoteBase = input.paymentWaived
     ? `Checkout outcome: ${input.outcome}. Payment waived. Reason: ${input.waiverReason ?? ''}`.trim()
     : coveredByPromotion
-    ? `Checkout outcome: ${input.outcome}. Covered by Black Friday free checkout credit${input.promoChargeLandingFees ? ' (landing fees charged)' : ''}. ${input.adminNote ?? ''}`.trim()
+    ? `Checkout outcome: ${input.outcome}. Covered by free checkout credit${input.promoChargeLandingFees ? ' (landing fees charged)' : ''}. ${input.adminNote ?? ''}`.trim()
     : blockTimeSummary
     ? `Checkout outcome: ${input.outcome}. ${blockTimeSummary} ${input.adminNote ?? ''}`.trim()
     : `Checkout outcome: ${input.outcome}. ${input.adminNote ?? ''}`.trim()
@@ -2386,8 +2386,8 @@ export async function markCheckoutOutcome(input: {
 
   if (coveredByPromotion) {
     notifTitle = input.outcome === 'cleared_to_fly'
-      ? 'Checkout approved — free with your Black Friday package'
-      : 'Checkout recorded — free with your Black Friday package'
+      ? 'Checkout approved — free with your block time package'
+      : 'Checkout recorded — free with your block time package'
     const promoNextStep: Record<typeof input.outcome, string> = {
       cleared_to_fly:               'Aircraft bookings are now available.',
       additional_checkout_required: 'An additional checkout session is required before you can be cleared to fly. You can book another checkout flight when you are ready.',
@@ -2398,7 +2398,7 @@ export async function markCheckoutOutcome(input: {
     if (promoAmountDueCents > 0) {
       notifTitle = 'Checkout recorded — landing fees to pay'
       notifBody =
-        `Your checkout flight is free with your Black Friday package. Only the landing fees of $${(promoAmountDueCents / 100).toFixed(2)} are left to pay. ` +
+        `Your checkout flight is free with your block time package. Only the landing fees of $${(promoAmountDueCents / 100).toFixed(2)} are left to pay. ` +
         `Please pay them from your booking page. ${input.outcome === 'cleared_to_fly' ? 'Aircraft bookings open as soon as they are paid.' : promoNextStep[input.outcome]}`
     }
   }
@@ -5657,6 +5657,12 @@ export async function adminSubmitFlightRecord(input: {
     (row) => row.airportId?.trim() && Number.isInteger(row.landingCount) && row.landingCount > 0,
   )
 
+  // The form has no separate landings total: take it from the airport rows.
+  const readings = {
+    ...input.readings,
+    landings: input.readings.landings ?? (landingCharges.reduce((sum, row) => sum + row.landingCount, 0) || null),
+  }
+
   await createFlightRecordForBooking(
     supabase,
     booking,
@@ -5673,7 +5679,7 @@ export async function adminSubmitFlightRecord(input: {
       oil_total:        input.readings.oil_total,
       fuel_added:       input.readings.fuel_added,
       fuel_returned:    input.readings.fuel_returned,
-      landings:         input.readings.landings,
+      landings:         readings.landings,
       landing_rows:     landingCharges.map((row) => ({
         airport_id:    row.airportId,
         landing_count: row.landingCount,
@@ -5691,7 +5697,7 @@ export async function adminSubmitFlightRecord(input: {
       ratePerHour:    input.ratePerHour,
       landingCharges: landingCharges.length > 0 ? landingCharges : undefined,
       adminNotes:     input.adminNotes,
-      readings:       input.readings,
+      readings,
       submissionMode:  input.submissionMode,
       manualPaymentMethod: input.manualPaymentMethod,
       waiverReason:    input.waiverReason,

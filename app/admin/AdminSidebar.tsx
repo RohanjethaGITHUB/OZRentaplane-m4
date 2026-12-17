@@ -60,9 +60,9 @@ const NAV_GROUPS: NavGroupType[] = [
     badgeKey: 'blockTimeBankTransfers',
   },
   {
-    title: 'Promotions',
-    href: '/admin/promotions',
-    icon: 'sell',
+    title: 'Campaigns',
+    href: '/admin/campaigns',
+    icon: 'campaign',
   },
   {
     title: 'Customers',
@@ -109,7 +109,7 @@ const pickGroups = (...titles: string[]) =>
 const NAV_SECTIONS: NavSectionType[] = [
   {
     title: 'Operations',
-    groups: pickGroups('Actions', 'Bookings', 'Block Time Purchases', 'Promotions'),
+    groups: pickGroups('Actions', 'Bookings', 'Block Time Purchases', 'Campaigns'),
   },
   {
     title: 'Customers',

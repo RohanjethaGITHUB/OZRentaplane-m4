@@ -1,14 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-// ─── Block time promotions (Black Friday) ─────────────────────────────────────
-// Single source of truth for "is a sale live right now" and "what does this
-// package get". Used by the marketing banner, the sale page, the customer
-// Block Time page, the purchase server action and the admin Promotions page.
+// ─── Block time campaigns (table: promotions) ────────────────────────────────
+// Single source of truth for "is a sale live right now", what it is called and
+// "what does this package get". Used by the marketing banner, the sale page, the
+// customer Block Time page, the purchase actions and the admin Campaigns pages.
 
 export type PromotionRow = {
   id: string
   slug: string
   name: string
+  title?: string | null
+  page_description?: string | null
+  offer_terms?: string | null
   is_enabled: boolean
   starts_at: string
   ends_at: string
@@ -38,8 +41,21 @@ export type LivePromotion = PromotionRow & {
   rules: PromotionRuleRow[]
 }
 
-const PROMOTION_COLUMNS =
-  'id, slug, name, is_enabled, starts_at, ends_at, allow_uncleared_purchase, headline, marquee_text, updated_at'
+/** Sale name customers see, e.g. "End of Year Sale". */
+export function campaignTitle(promo: Pick<PromotionRow, 'name' | 'title'>): string {
+  return promo.title?.trim() || promo.name
+}
+
+/** Title of one campaign (live or past), for invoices and notifications. */
+export async function getCampaignTitle(supabase: SupabaseClient, promotionId: string | null | undefined): Promise<string | null> {
+  if (!promotionId) return null
+  try {
+    const { data } = await supabase.from('promotions').select('*').eq('id', promotionId).maybeSingle()
+    return data ? campaignTitle(data as PromotionRow) : null
+  } catch {
+    return null
+  }
+}
 
 export function getPromotionStatus(promo: Pick<PromotionRow, 'is_enabled' | 'starts_at' | 'ends_at'>, now = new Date()): PromotionStatus {
   if (!promo.is_enabled) return 'disabled'
@@ -63,7 +79,7 @@ export async function getLivePromotion(supabase: SupabaseClient, now = new Date(
     const nowIso = now.toISOString()
     const { data: promo, error } = await supabase
       .from('promotions')
-      .select(PROMOTION_COLUMNS)
+      .select('*')
       .eq('is_enabled', true)
       .lte('starts_at', nowIso)
       .gte('ends_at', nowIso)
@@ -135,4 +151,27 @@ export function formatPromotionDate(iso: string): string {
     hour: 'numeric',
     minute: '2-digit',
   })
+}
+
+/** What the live campaign adds to each package, for showing on package cards. */
+export type CampaignOffers = {
+  name: string
+  endsAt: string
+  /** Keyed by package id and by lower-case package name. */
+  packages: Record<string, { bonusHours: number; freeCheckout: boolean }>
+}
+
+export async function getCampaignOffers(supabase: SupabaseClient): Promise<CampaignOffers | null> {
+  const live = await getLivePromotion(supabase)
+  if (!live) return null
+  const { data } = await supabase.from('block_time_packages').select('id, name').eq('is_active', true)
+  const packages: CampaignOffers['packages'] = {}
+  for (const pkg of data ?? []) {
+    const promo = getPackagePromo(live, pkg.id)
+    if (!promo) continue
+    const offer = { bonusHours: promo.bonusHours, freeCheckout: promo.freeCheckout }
+    packages[pkg.id] = offer
+    packages[String(pkg.name).toLowerCase()] = offer
+  }
+  return { name: campaignTitle(live), endsAt: live.ends_at, packages }
 }

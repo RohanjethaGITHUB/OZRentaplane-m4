@@ -1,3 +1,4 @@
+import { getCampaignTitle } from '@/lib/promotions'
 import { redirect, notFound } from 'next/navigation'
 import Link from 'next/link'
 import { CalendarDays, Clock, Mail, Phone, Tag, User } from 'lucide-react'
@@ -428,7 +429,7 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
     needsBillingPreview
       ? supabase
           .from('pilot_block_time_purchases')
-          .select('hours_remaining, rate_per_hour, expires_at')
+          .select('hours_remaining, rate_per_hour, expires_at, hours_purchased, bonus_hours, promotion_id, package:block_time_packages(name)')
           .eq('user_id', booking.booking_owner_user_id)
           .eq('status', 'active')
           .gt('expires_at', new Date().toISOString())
@@ -725,7 +726,7 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
   })
 
   const customerCreditCents = (creditRow as { balance_cents?: number } | null)?.balance_cents ?? 0
-  // Black Friday: unused free checkout credit for this pilot (checkout bookings only).
+  // Campaign offer: unused free checkout credit for this pilot (checkout bookings only).
   const { count: freeCheckoutCreditCount } = bookingType === 'checkout'
     ? await supabase
         .from('checkout_credits')
@@ -738,7 +739,7 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
   const { data: checkoutBlockTimeRow } = isOutcomePending
     ? await supabase
         .from('pilot_block_time_purchases')
-        .select('hours_remaining, rate_per_hour, expires_at, package:block_time_packages(name)')
+        .select('hours_remaining, rate_per_hour, expires_at, hours_purchased, bonus_hours, promotion_id, package:block_time_packages(name)')
         .eq('user_id', booking.booking_owner_user_id)
         .eq('status', 'active')
         .gt('expires_at', new Date().toISOString())
@@ -758,11 +759,27 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
         expiresAt: checkoutBlockTimeRow.expires_at as string,
       }
     : null
+  // Which package (and sale) the flight hours will come from.
+  const blockTimeDetail = activeBlockTimeRow as unknown as {
+    hours_purchased?: number
+    bonus_hours?: number
+    promotion_id?: string | null
+    package?: { name: string } | { name: string }[] | null
+  } | null
+  const blockTimeSaleName = blockTimeDetail?.promotion_id
+    ? (await getCampaignTitle(supabase, blockTimeDetail.promotion_id)) ?? 'Sale offer'
+    : null
   const activeBlockTime = (activeBlockTimeRow as { hours_remaining: number; rate_per_hour: number; expires_at: string } | null)
     ? {
         hoursRemaining: Number((activeBlockTimeRow as { hours_remaining: number }).hours_remaining),
         ratePerHour: Number((activeBlockTimeRow as { rate_per_hour: number }).rate_per_hour),
         expiresAt: (activeBlockTimeRow as { expires_at: string }).expires_at,
+        packageName: blockTimeDetail?.package
+          ? (Array.isArray(blockTimeDetail.package) ? blockTimeDetail.package[0]?.name : blockTimeDetail.package.name) ?? 'Block Time'
+          : 'Block Time',
+        hoursPurchased: Number(blockTimeDetail?.hours_purchased ?? 0),
+        bonusHours: Number(blockTimeDetail?.bonus_hours ?? 0),
+        saleName: blockTimeSaleName,
       }
     : null
   const flightRecordLandingRows = (

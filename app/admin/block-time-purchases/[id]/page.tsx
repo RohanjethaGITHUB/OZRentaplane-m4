@@ -2,7 +2,7 @@ import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { blockTimeTransferReference } from '@/lib/payments/block-time-bank-transfer'
-import { formatBonusHours } from '@/lib/promotions'
+import { campaignTitle, formatBonusHours, type PromotionRow } from '@/lib/promotions'
 import BlockTimeBankTransferReviewPanel from './BlockTimeBankTransferReviewPanel'
 
 export const metadata = { title: 'Block Time Purchase | Admin' }
@@ -83,7 +83,7 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
       .single(),
     supabase
       .from('block_time_bank_transfer_submissions')
-      .select('id, status, reference, receipt_storage_path, admin_note, submitted_at, reviewed_at, promo_bonus_hours, promo_free_checkout, kind, topup_hours, topup_amount')
+      .select('id, status, reference, receipt_storage_path, admin_note, submitted_at, reviewed_at, promo_bonus_hours, promo_free_checkout, promotion_id, kind, topup_hours, topup_amount')
       .eq('purchase_id', id)
       .order('submitted_at', { ascending: false }),
     supabase
@@ -115,6 +115,10 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
   const firstReceipt = purchaseSubmissions[purchaseSubmissions.length - 1] ?? null
   const bonusHours = Number(firstReceipt?.promo_bonus_hours ?? 0)
   const freeCheckout = firstReceipt?.promo_free_checkout === true
+  const { data: promo } = firstReceipt?.promotion_id
+    ? await supabase.from('promotions').select('*').eq('id', firstReceipt.promotion_id).maybeSingle()
+    : { data: null }
+  const saleName = bonusHours > 0 || freeCheckout ? (promo ? campaignTitle(promo as PromotionRow) : 'Sale offer') : null
   // Show the reference the customer actually used if a receipt exists.
   const reference = isTopupReview
     ? focusSubmission?.reference || '—'
@@ -165,6 +169,7 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
               </p>
               {!isTopupReview && (bonusHours > 0 || freeCheckout) ? (
                 <div className="mt-3 flex flex-wrap gap-2">
+                  <span className="rounded-full bg-[#f59e0b] px-3 py-1 text-[11px] font-bold text-[#0f2747]">{saleName}</span>
                   {bonusHours > 0 ? (
                     <span className="rounded-full bg-[#fbbf24]/20 px-3 py-1 text-[11px] font-bold text-[#fde68a]">{formatBonusHours(bonusHours)}</span>
                   ) : null}
@@ -258,6 +263,18 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
               <dl className="divide-y divide-[#eef2f7]">
                 <Item label="Package" value={pkg?.name ?? 'Block Time'} />
                 <Item label="Hours" value={`${Number(purchase.hours_purchased)} hours`} />
+                {firstReceipt ? (
+                  <>
+                    <Item label="Sale" value={saleName ?? 'No sale offer'} />
+                    {saleName ? (
+                      <>
+                        <Item label="Bonus hours" value={bonusHours > 0 ? `+${bonusHours}` : 'None'} />
+                        <Item label="Free checkout flight" value={freeCheckout ? 'Yes' : 'No'} />
+                        <Item label="Customer receives" value={`${Number(purchase.hours_purchased) + bonusHours} hours`} />
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
                 <Item label="Locked rate" value={`${aud(Number(purchase.rate_per_hour))}/hr`} />
                 <Item label="Validity" value={`${pkg?.validity_days ?? '—'} days from approval`} />
                 <Item label="Reserved" value={sydney(purchase.purchased_at)} />

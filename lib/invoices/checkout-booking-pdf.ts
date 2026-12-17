@@ -122,7 +122,7 @@ export async function generateCheckoutBookingInvoicePdf(params: {
     : null
 
   const isPaid = chkInvoice.status === 'paid'
-  // Black Friday free checkout (migrations 115/121): shown as a discount line,
+  // Campaign free checkout (migrations 115/121): shown as a discount line,
   // not as a waiver, so the totals match what the pilot actually paid / owes.
   const isPromo = (chkInvoice.waiver_reason ?? '').startsWith('Promotion:')
   const promoLandingCharged = isPromo && (chkInvoice.waiver_reason ?? '').includes('landing fees charged')
@@ -146,11 +146,11 @@ export async function generateCheckoutBookingInvoicePdf(params: {
   const footerNote = isBlockTime
     ? `Your checkout flight time (${btDeducted!.toFixed(1)}h) was deducted from your block time package${btAfter != null ? ` — ${btAfter.toFixed(1)}h remaining` : ''}. ${isPaid ? 'This receipt confirms payment of the remaining charges.' : 'Only the charges shown are payable.'} All prices include GST.`
     : isPromo && !promoLandingCharged
-    ? 'Your checkout flight and landing fees were covered by the free checkout included with your Black Friday block time package. Nothing to pay.'
+    ? 'Your checkout flight and landing fees were covered by the free checkout included with your block time package. Nothing to pay.'
     : isPromo && isPaid
-    ? 'Your checkout flight was covered by your Black Friday free checkout. This receipt confirms payment of the landing fees. All prices include GST.'
+    ? 'Your checkout flight was covered by your free checkout offer. This receipt confirms payment of the landing fees. All prices include GST.'
     : isPromo
-    ? 'Your checkout flight is covered by your Black Friday free checkout. Only the landing fees are payable. All prices include GST.'
+    ? 'Your checkout flight is covered by your free checkout offer. Only the landing fees are payable. All prices include GST.'
     : isPaid
     ? 'This receipt confirms full payment for your checkout flight. All prices include GST.'
     : isWaived
@@ -267,7 +267,7 @@ export async function generateCheckoutBookingInvoicePdf(params: {
     })
   }
 
-  // Black Friday free checkout discount: hire always, landing fees unless charged.
+  // Free checkout discount: hire always, landing fees unless charged.
   if (isPromo) {
     const landingDollars = roundToCents(
       lineItems.filter((item) => item.description.startsWith('Landing Fee')).reduce((sum, item) => sum + item.amount, 0),
@@ -276,8 +276,8 @@ export async function generateCheckoutBookingInvoicePdf(params: {
     if (discount > 0) {
       lineItems.push({
         description: promoLandingCharged
-          ? 'Black Friday free checkout — checkout flight included with block time package'
-          : 'Black Friday free checkout — flight and landing fees included with block time package',
+          ? 'Free checkout offer — checkout flight included with block time package'
+          : 'Free checkout offer — flight and landing fees included with block time package',
         quantity: 1,
         unitPrice: -discount,
         amount: -discount,

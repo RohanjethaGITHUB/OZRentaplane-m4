@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { campaignTitle, formatBonusHours, type PromotionRow } from '@/lib/promotions'
 import { blockTimeTransferReference } from '@/lib/payments/block-time-bank-transfer'
 import ReceiptQuickReview from './ReceiptQuickReview'
 
@@ -56,7 +57,7 @@ export default async function AdminBlockTimePurchasesPage() {
   const { data: rows } = await supabase
     .from('block_time_bank_transfer_submissions')
     .select(`
-      id, purchase_id, customer_id, status, submitted_at, reviewed_at, kind, topup_hours, topup_amount, reference,
+      id, purchase_id, customer_id, status, submitted_at, reviewed_at, kind, topup_hours, topup_amount, reference, promotion_id, promo_bonus_hours, promo_free_checkout,
       purchase:pilot_block_time_purchases ( status, hours_purchased, amount_paid, purchased_at, package:block_time_packages ( name ) )
     `)
     .order('submitted_at', { ascending: false })
@@ -78,6 +79,12 @@ export default async function AdminBlockTimePurchasesPage() {
   const waitingCustomer = items.filter((r) => r.status === 'resubmission_requested' || r.status === 'rejected')
   const approved = items.filter((r) => r.status === 'approved')
   const others = items.filter((r) => r.status !== 'pending_review')
+
+  const promotionIds = Array.from(new Set(items.map((r) => r.promotion_id).filter(Boolean)))
+  const { data: promos } = promotionIds.length
+    ? await supabase.from('promotions').select('*').in('id', promotionIds)
+    : { data: [] as PromotionRow[] }
+  const saleNameById = new Map(((promos ?? []) as PromotionRow[]).map((p) => [p.id, campaignTitle(p)]))
 
   const renderRow = (r: (typeof items)[number]) => {
     const purchase = one(r.purchase as any) as {
@@ -155,6 +162,19 @@ export default async function AdminBlockTimePurchasesPage() {
               </span>
               <span className="text-[#94a3b8]">· {sydney(r.submitted_at)}</span>
             </div>
+            {/* What the sale adds to this purchase (top-ups never get offers). */}
+            {r.kind !== 'topup' && (Number(r.promo_bonus_hours ?? 0) > 0 || r.promo_free_checkout) ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold text-[#7a4100]">
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#f59e0b] px-2 py-0.5 text-[#0f2747]">
+                  <span className="material-symbols-outlined" style={{ fontSize: 13, lineHeight: 1 }}>sell</span>
+                  {saleNameById.get(r.promotion_id) ?? 'Sale offer'}
+                </span>
+                {Number(r.promo_bonus_hours ?? 0) > 0 ? (
+                  <span className="rounded-md bg-[#fff7db] px-2 py-0.5">{formatBonusHours(Number(r.promo_bonus_hours))}</span>
+                ) : null}
+                {r.promo_free_checkout ? <span className="rounded-md bg-[#fff7db] px-2 py-0.5">Free checkout flight</span> : null}
+              </div>
+            ) : null}
           </div>
         </div>
 

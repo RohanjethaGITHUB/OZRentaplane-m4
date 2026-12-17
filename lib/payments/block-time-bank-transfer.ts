@@ -8,6 +8,7 @@ import {
   blockTimeTopupConfirmedEmail,
   adminBlockTimeTopupConfirmedEmail,
 } from '@/lib/email/templates/block-time'
+import { getCampaignTitle } from '@/lib/promotions'
 import { requestPdfGeneration } from '@/lib/invoices/request-pdf'
 import { emitBlockTimeUpdated, emitBookingChanged, emitClearanceUpdated, emitOpsChanged, emitPaymentUpdated } from '@/lib/realtime/emit'
 
@@ -292,6 +293,7 @@ export async function approveBlockTimeBankTransfer(
         invoice = inserted
         createdInvoice = true
 
+        const campaignName = (await getCampaignTitle(admin, promotionId)) ?? 'Offer'
         const lines: Record<string, unknown>[] = [
           {
             invoice_id: inserted.id,
@@ -307,7 +309,7 @@ export async function approveBlockTimeBankTransfer(
           lines.push({
             invoice_id: inserted.id,
             type: 'block_time_hours',
-            description: 'Black Friday bonus hours (free)',
+            description: `${campaignName} bonus hours (free)`,
             quantity: promoBonusHours,
             unit_price: 0,
             amount: 0,
@@ -318,7 +320,7 @@ export async function approveBlockTimeBankTransfer(
           lines.push({
             invoice_id: inserted.id,
             type: 'block_time_hours',
-            description: 'Black Friday free checkout flight (included)',
+            description: `${campaignName} free checkout flight (included)`,
             quantity: 1,
             unit_price: 0,
             amount: 0,

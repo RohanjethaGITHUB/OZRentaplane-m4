@@ -55,7 +55,7 @@ export type BlockTimeBookingDetails = {
   overageHours: number
   overageAmountCents: number
   hoursPurchased?: number
-  /** Promotion extras on the purchase (e.g. Black Friday). */
+  /** Promotion extras on the purchase (from a campaign). */
   bonusHours?: number
   promotionName?: string | null
   freeCheckoutIncluded?: boolean

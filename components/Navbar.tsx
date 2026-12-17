@@ -48,7 +48,7 @@ export default function Navbar({
   hideCustomerCheckoutLink?: boolean
   /** Height of a fixed strip above the header (e.g. the sale marquee). */
   topOffsetPx?: number
-  /** While a sale is live, replaces the "Shop" slot (e.g. Black Friday Sale). */
+  /** While a sale is live, replaces the "Shop" slot (campaign name). */
   promoLink?: { label: string; href: string } | null
 }) {
   const navLinks: NavLink[] = promoLink

@@ -10,7 +10,7 @@ import BlockTimePackageScroller from './BlockTimePackageScroller'
 import BlockTimePurchaseButton from './BlockTimePurchaseButton'
 import BlockTimeTopupCard from './BlockTimeTopupCard'
 import { createBlockTimeOveragePaymentSession } from '@/app/actions/payment'
-import { canPurchaseBlockTime, formatPromotionDate, getLivePromotion, getPackagePromo } from '@/lib/promotions'
+import { campaignTitle, canPurchaseBlockTime, formatPromotionDate, getLivePromotion, getPackagePromo } from '@/lib/promotions'
 
 export const metadata = { title: 'Pricing | OZRentAPlane' }
 
@@ -290,16 +290,16 @@ export default async function BlockTimePage({
               <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#ffcf5c]/20 blur-3xl" />
               <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#ffcf5c]">Black Friday sale · ends {formatPromotionDate(livePromotion.ends_at)}</p>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#ffcf5c]">{campaignTitle(livePromotion)} · ends {formatPromotionDate(livePromotion.ends_at)}</p>
                   <h3 className="mt-1 text-2xl font-bold tracking-tight md:text-3xl">
-                    {livePromotion.headline || 'Free checkout flight with every flight block'}
+                    {livePromotion.headline || campaignTitle(livePromotion)}
                   </h3>
                   <p className="mt-1 text-sm text-white/70">
                     {promoBonusSummary ? `Same package prices, more flying: ${promoBonusSummary}.` : 'Same package prices.'}
                     {buyingViaPromotion ? ' New pilots can buy now — your checkout flight is included free.' : ''}
                   </p>
                 </div>
-                <a href="/black-friday" className="shrink-0 rounded-xl bg-[#ffcf5c] px-4 py-2.5 text-center text-xs font-bold uppercase tracking-[0.12em] text-[#0a1424] transition-colors hover:bg-white">
+                <a href="/sale" className="shrink-0 rounded-xl bg-[#ffcf5c] px-4 py-2.5 text-center text-xs font-bold uppercase tracking-[0.12em] text-[#0a1424] transition-colors hover:bg-white">
                   See the offer
                 </a>
               </div>
@@ -410,9 +410,9 @@ export default async function BlockTimePage({
                       totalPrice: Number(pkg.total_price),
                       validityDays: pkg.validity_days,
                       featured,
-                      badge: promo ? 'Black Friday' : featured ? 'Best value' : null,
+                      badge: promo ? campaignTitle(livePromotion!) : featured ? 'Best value' : null,
                     }}
-                    promo={promo ? { bonusHours: promo.bonusHours, freeCheckout: promo.freeCheckout } : null}
+                    promo={promo ? { label: campaignTitle(livePromotion!), bonusHours: promo.bonusHours, freeCheckout: promo.freeCheckout } : null}
                     action={
                       canBuy ? (
                         hasActivePackage ? (

@@ -8,7 +8,7 @@ import { revalidatePath } from "next/cache";
 import { PAYMENT_CONFIG } from "@/lib/payments/config";
 import { validateBlockTimeTopupHours } from "@/lib/payments/block-time-topup";
 import { getOutstandingOverageInvoices, overageGateMessage } from "@/lib/payments/block-time-overage";
-import { canPurchaseBlockTime, getLivePromotion, getPackagePromo } from "@/lib/promotions";
+import { campaignTitle, canPurchaseBlockTime, getLivePromotion, getPackagePromo } from "@/lib/promotions";
 import {
   notifyAdminBankTransferProofUploaded,
   notifyBankTransferProofReceived,
@@ -218,6 +218,19 @@ export async function createBlockTimePurchaseIntent(packageId: string) {
     );
   }
 
+  // Only one active package per customer (migration 099). Refuse before any
+  // money is taken, otherwise the paid purchase could not be activated.
+  const { data: activePurchase } = await supabase
+    .from("pilot_block_time_purchases")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("status", "active")
+    .limit(1)
+    .maybeSingle();
+  if (activePurchase) {
+    throw new Error("You already have an active block time package. Please top it up instead.");
+  }
+
   const { data: pkg, error: pkgErr } = await supabase
     .from("block_time_packages")
     .select("id, name, hours, rate_per_hour, validity_days, total_price, is_active")
@@ -333,7 +346,7 @@ export async function createBlockTimePurchaseIntent(packageId: string) {
           product_data: {
             name: `OZ Rent A Plane - ${pkg.name} Block Time`,
             description: promoDescription
-              ? `${pkg.hours} hours at ${Number(pkg.rate_per_hour).toFixed(0)}/hr · Black Friday: ${promoDescription}`
+              ? `${pkg.hours} hours at ${Number(pkg.rate_per_hour).toFixed(0)}/hr · ${campaignTitle(livePromotion!)}: ${promoDescription}`
               : `${pkg.hours} hours at ${Number(pkg.rate_per_hour).toFixed(0)}/hr`,
           },
           unit_amount: amountCents,

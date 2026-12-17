@@ -22,6 +22,8 @@ import SuccessModal from '@/components/ui/SuccessModal'
 import BlockTimeTopupCard from './pricing/BlockTimeTopupCard'
 import { pendingPurchaseDisplay } from '@/lib/payments/block-time-purchase-status'
 import { createBlockTimePurchaseIntent } from '@/app/actions/payment'
+import CampaignOfferNote from '@/components/CampaignOfferNote'
+import type { CampaignOffers } from '@/lib/promotions'
 import { createBlockTimeBankTransferPurchase } from '@/app/actions/block-time-bank-transfer'
 import { ONLINE_PAYMENTS_ENABLED } from '@/lib/payments/online-payments'
 
@@ -68,6 +70,7 @@ export type BlockTimeSummary = {
     receiptStatus?: string | null
     bonusHours?: number
     isPromotion?: boolean
+    campaignName?: string | null
     freeCheckoutIncluded?: boolean
     canTopup?: boolean
   } | null
@@ -91,6 +94,8 @@ type Props = {
   bookingReadiness?: BookingReadinessDecision | null
   blockTimeSummary?: BlockTimeSummary | null
   allBlockTimePackages?: BlockTimePackage[]
+  /** Live sale offers per package, if a campaign is running. */
+  campaign?: CampaignOffers | null
   initialPackageSlug?: string | null
   flashNotice?: { kind: 'success'; title: string; message: string; actionLabel?: string; actionUrl?: string } | null
   newlyPurchasedInvoicePdfUrl?: string | null
@@ -420,6 +425,7 @@ export default function DashboardContent({
   bookingReadiness,
   blockTimeSummary,
   allBlockTimePackages = [],
+  campaign = null,
   initialPackageSlug,
   flashNotice,
   newlyPurchasedInvoicePdfUrl,
@@ -811,7 +817,7 @@ export default function DashboardContent({
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {lp.isPromotion ? (
                         <span className="rounded-full bg-[#0a1424] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#ffcf5c]">
-                          Black Friday package
+                          {lp.campaignName ?? 'Sale'} package
                         </span>
                       ) : null}
                       {bonus > 0 ? (
@@ -1022,6 +1028,8 @@ export default function DashboardContent({
                       </div>
                     </div>
 
+                    {campaign ? <CampaignOfferNote name={campaign.name} offer={campaign.packages[selectedPackage.id]} /> : null}
+
                     <p className="mt-3 text-[12px] text-[#4b6390] font-sans">
                       All packages include fuel and GST. Landing fees are billed separately.
                     </p>
@@ -1143,6 +1151,8 @@ export default function DashboardContent({
                               <p className="mt-0.5 text-[13px] font-semibold text-[#1a4fd6]">
                                 ${Number(pkg.total_price).toLocaleString('en-AU')} total
                               </p>
+
+                              {campaign ? <CampaignOfferNote name={campaign.name} offer={campaign.packages[pkg.id]} /> : null}
 
                               <div className="mt-3 pt-3 border-t border-[#152d5a]/10 space-y-1.5 text-[11px] sm:text-[12px]">
                                 <p className="text-[#4b6390] flex items-center gap-1.5">

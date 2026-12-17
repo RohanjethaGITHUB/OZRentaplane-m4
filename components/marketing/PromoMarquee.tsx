@@ -15,19 +15,25 @@ export const PROMO_MARQUEE_HEIGHT = 40
  */
 export default function PromoMarquee({
   text,
-  href = '/black-friday',
+  label,
+  href = '/sale',
   ctaLabel = 'Shop the sale',
   placement = 'fixed',
 }: {
   text: string
+  /** Campaign name shown in the gold pill. */
+  label: string
   href?: string
   ctaLabel?: string
   placement?: 'fixed' | 'inline'
 }) {
-  // Admin text is "item · item · item". A leading "Black Friday Sale —" is
+  // Admin text is "item · item · item". A leading copy of the campaign name is
   // dropped because every loop already starts with the styled label.
-  const items = text
-    .replace(/^\s*black\s+friday(\s+sale)?\s*[—:–-]?\s*/i, '')
+  const trimmed = text.trim()
+  const rest = trimmed.toLowerCase().startsWith(label.toLowerCase())
+    ? trimmed.slice(label.length).replace(/^\s*[—:–-]\s*/, '')
+    : trimmed
+  const items = rest
     .split('·')
     .map((t) => t.trim())
     .filter(Boolean)
@@ -38,7 +44,7 @@ export default function PromoMarquee({
       {Array.from({ length: 3 }).map((_, rep) => (
         <span key={`${key}-${rep}`} className="flex items-center">
           <span className="whitespace-nowrap rounded-full bg-[#ffcf5c] px-3 py-[3px] text-[11.5px] font-extrabold uppercase tracking-[0.16em] text-[#0f2547] shadow-[0_1px_0_rgba(255,255,255,0.35)_inset]">
-            Black <span className="italic">Friday</span> Sale
+            {label}
           </span>
           {items.map((item, i) => (
             <span key={i} className="flex items-center">
@@ -57,7 +63,7 @@ export default function PromoMarquee({
   return (
     <Link
       href={href}
-      aria-label={`${text} — view the Black Friday offer`}
+      aria-label={`${text} — view the ${label} offer`}
       className={`oz-marquee group flex items-center overflow-hidden text-white ${positionClass}`}
       style={{
         height: PROMO_MARQUEE_HEIGHT,

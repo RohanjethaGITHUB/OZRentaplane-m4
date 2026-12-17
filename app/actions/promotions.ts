@@ -23,54 +23,91 @@ function fail(error: unknown): ActionResult {
 
 function revalidatePromotionSurfaces() {
   revalidatePath('/', 'layout')
-  revalidatePath('/black-friday')
+  revalidatePath('/sale')
   revalidatePath('/dashboard/pricing')
-  revalidatePath('/admin/promotions')
+  revalidatePath('/admin/campaigns', 'layout')
 }
 
-// ─── Promotion settings ───────────────────────────────────────────────────────
+// ─── Campaigns ────────────────────────────────────────────────────────────────
 
-export type UpdatePromotionInput = {
-  promotionId: string
-  name: string
+export type SaveCampaignInput = {
+  /** null creates a new campaign. */
+  campaignId: string | null
+  title: string
   isEnabled: boolean
-  /** Sydney local time, "YYYY-MM-DDTHH:mm" (from <input type="datetime-local">). */
+  /** Sydney local time, "YYYY-MM-DDTHH:mm". */
   startsAtSydney: string
   endsAtSydney: string
-  allowUnclearedPurchase: boolean
   headline: string
   marqueeText: string
+  pageDescription: string
+  offerTerms: string
+  rules: { packageId: string; bonusHours: number; includesFreeCheckout: boolean }[]
 }
 
-export async function updatePromotion(input: UpdatePromotionInput): Promise<ActionResult> {
+const OVERLAP_MESSAGE = 'These dates overlap another campaign that is switched on. Change the dates, or switch the other campaign off first.'
+
+function slugify(title: string, startsAt: string): string {
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'campaign'
+  return `${base}-${startsAt.slice(0, 4)}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+export async function saveCampaign(input: SaveCampaignInput): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   try {
     const { supabase, adminId } = await requireAdmin()
+    const title = input.title.trim()
     const startsAt = sydneyInputToUTC(input.startsAtSydney)
     const endsAt = sydneyInputToUTC(input.endsAtSydney)
+    if (!title) return { ok: false, error: 'Enter the sale name.' }
     if (!startsAt || !endsAt) return { ok: false, error: 'Enter a valid start and end date/time.' }
     if (new Date(endsAt) <= new Date(startsAt)) return { ok: false, error: 'The end must be after the start.' }
-    if (!input.name.trim()) return { ok: false, error: 'Name is required.' }
+    if (input.rules.some((r) => !Number.isFinite(r.bonusHours) || r.bonusHours < 0 || r.bonusHours > 50)) {
+      return { ok: false, error: 'Bonus hours must be between 0 and 50.' }
+    }
 
-    const { error } = await supabase
-      .from('promotions')
-      .update({
-        name: input.name.trim(),
-        is_enabled: input.isEnabled,
-        starts_at: startsAt,
-        ends_at: endsAt,
-        allow_uncleared_purchase: input.allowUnclearedPurchase,
-        headline: input.headline.trim() || null,
-        marquee_text: input.marqueeText.trim() || null,
-        updated_by: adminId,
-      })
-      .eq('id', input.promotionId)
-    if (error) return { ok: false, error: error.message }
+    const fields = {
+      name: title,
+      title,
+      is_enabled: input.isEnabled,
+      starts_at: startsAt,
+      ends_at: endsAt,
+      headline: input.headline.trim() || null,
+      marquee_text: input.marqueeText.trim() || null,
+      page_description: input.pageDescription.trim() || null,
+      offer_terms: input.offerTerms.trim() || null,
+      updated_by: adminId,
+    }
+
+    const query = input.campaignId
+      ? supabase.from('promotions').update(fields).eq('id', input.campaignId)
+      : supabase.from('promotions').insert({ ...fields, slug: slugify(title, input.startsAtSydney), created_by: adminId })
+    const { data: saved, error } = await query.select('id').single()
+    // 23P01 = the no-overlap constraint from migration 131.
+    if (error || !saved) return { ok: false, error: error?.code === '23P01' ? OVERLAP_MESSAGE : error?.message ?? 'Failed to save the campaign.' }
+
+    if (input.rules.length > 0) {
+      const { error: rulesError } = await supabase.from('promotion_package_rules').upsert(
+        input.rules.map((r) => ({
+          promotion_id: saved.id,
+          package_id: r.packageId,
+          bonus_hours: Math.round(r.bonusHours * 100) / 100,
+          includes_free_checkout: r.includesFreeCheckout,
+        })),
+        { onConflict: 'promotion_id,package_id' },
+      )
+      if (rulesError) {
+        // Never leave a half-created campaign behind.
+        if (!input.campaignId) await supabase.from('promotions').delete().eq('id', saved.id)
+        return { ok: false, error: rulesError.message }
+      }
+    }
 
     revalidatePromotionSurfaces()
     void emitOpsChanged()
-    return { ok: true }
+    return { ok: true, id: saved.id }
   } catch (error) {
-    return fail(error)
+    const failed = fail(error)
+    return { ok: false, error: failed.ok ? '' : failed.error }
   }
 }
 
@@ -79,7 +116,7 @@ export async function endPromotionNow(promotionId: string): Promise<ActionResult
   try {
     const { supabase, adminId } = await requireAdmin()
     const { data: promo } = await supabase.from('promotions').select('starts_at').eq('id', promotionId).single()
-    if (!promo) return { ok: false, error: 'Promotion not found.' }
+    if (!promo) return { ok: false, error: 'Campaign not found.' }
     const now = new Date()
     // ends_at must stay after starts_at (DB check) — for a sale that has not
     // started yet, ending it means switching it off.
@@ -95,30 +132,30 @@ export async function endPromotionNow(promotionId: string): Promise<ActionResult
   }
 }
 
-export type UpdatePromotionRuleInput = {
-  ruleId: string
-  bonusHours: number
-  includesFreeCheckout: boolean
-}
-
-export async function updatePromotionRules(rules: UpdatePromotionRuleInput[]): Promise<ActionResult> {
+/**
+ * Deletes a campaign no customer has used. A live one must be switched off
+ * first, and one that just ended is kept for a day: a card payment still in
+ * progress needs its package rules.
+ */
+export async function deleteCampaign(promotionId: string): Promise<ActionResult> {
   try {
-    const { supabase } = await requireAdmin()
-    for (const rule of rules) {
-      if (!Number.isFinite(rule.bonusHours) || rule.bonusHours < 0 || rule.bonusHours > 50) {
-        return { ok: false, error: 'Bonus hours must be between 0 and 50.' }
-      }
+    await requireAdmin()
+    const admin = createAdminClient()
+    const { data: promo } = await admin.from('promotions').select('is_enabled, starts_at, ends_at').eq('id', promotionId).single()
+    if (!promo) return { ok: false, error: 'Campaign not found.' }
+    const now = Date.now()
+    if (promo.is_enabled && new Date(promo.starts_at).getTime() <= now) {
+      const endedFor = now - new Date(promo.ends_at).getTime()
+      if (endedFor < 0) return { ok: false, error: 'This sale is running. End it or switch it off before deleting.' }
+      if (endedFor < 24 * 60 * 60 * 1000) return { ok: false, error: 'This sale ended less than a day ago. Try again tomorrow.' }
     }
-    for (const rule of rules) {
-      const { error } = await supabase
-        .from('promotion_package_rules')
-        .update({
-          bonus_hours: Math.round(rule.bonusHours * 100) / 100,
-          includes_free_checkout: rule.includesFreeCheckout,
-        })
-        .eq('id', rule.ruleId)
+    for (const table of ['pilot_block_time_purchases', 'block_time_bank_transfer_submissions', 'checkout_credits', 'block_time_bonus_grants']) {
+      const { count, error } = await admin.from(table).select('id', { count: 'exact', head: true }).eq('promotion_id', promotionId)
       if (error) return { ok: false, error: error.message }
+      if (count) return { ok: false, error: 'Customers have already used this campaign, so it is kept for the records.' }
     }
+    const { error } = await admin.from('promotions').delete().eq('id', promotionId)
+    if (error) return { ok: false, error: error.message }
     revalidatePromotionSurfaces()
     return { ok: true }
   } catch (error) {
@@ -194,7 +231,7 @@ export async function grantBonusHours(input: {
     })
 
     revalidatePath(`/admin/users/${purchase.user_id}`)
-    revalidatePath('/admin/promotions')
+    revalidatePath('/admin/campaigns', 'layout')
     revalidatePath('/dashboard/pricing')
     void emitBlockTimeUpdated(purchase.user_id)
     return { ok: true }
@@ -220,7 +257,7 @@ export async function cancelCheckoutCredit(creditId: string, reason: string): Pr
     if (error) return { ok: false, error: error.message }
     if (!data) return { ok: false, error: 'Only an available credit can be cancelled.' }
     revalidatePath(`/admin/users/${data.user_id}`)
-    revalidatePath('/admin/promotions')
+    revalidatePath('/admin/campaigns', 'layout')
     return { ok: true }
   } catch (error) {
     return fail(error)
@@ -243,7 +280,7 @@ export async function issueCheckoutCredit(customerId: string, reason: string): P
       new_value: { customer_id: customerId, reason: reason.trim() },
     })
     revalidatePath(`/admin/users/${customerId}`)
-    revalidatePath('/admin/promotions')
+    revalidatePath('/admin/campaigns', 'layout')
     return { ok: true }
   } catch (error) {
     return fail(error)

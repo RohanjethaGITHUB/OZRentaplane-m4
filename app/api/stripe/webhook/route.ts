@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getCampaignTitle } from "@/lib/promotions";
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { sendEmail } from "@/lib/email/send-email";
@@ -42,7 +43,7 @@ function getServiceClient() {
   return createClient(supabaseUrl, serviceKey);
 }
 
-// ── Block time promotion (Black Friday) ─────────────────────────────────────
+// ── Block time campaign offer ─────────────────────────────────────
 // Promotion terms are set server-side in the Stripe metadata when the payment
 // session is created. They are re-checked against promotion_package_rules so
 // only a real rule for this package can add bonus hours or a free checkout.
@@ -953,13 +954,15 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Payment processing failed" }, { status: 500 });
       }
 
+      const campaignName = (await getCampaignTitle(supabase, blockTimePromo?.promotionId)) ?? "Offer";
+
       if (blockTimePromo) {
         const promoLines = [
           promoBonusHours > 0
             ? {
                 invoice_id: invoice.id,
                 type: "block_time_hours",
-                description: `Black Friday bonus hours (free)`,
+                description: `${campaignName} bonus hours (free)`,
                 quantity: promoBonusHours,
                 unit_price: 0,
                 amount: 0,
@@ -970,7 +973,7 @@ export async function POST(req: Request) {
             ? {
                 invoice_id: invoice.id,
                 type: "block_time_hours",
-                description: "Black Friday free checkout flight (included)",
+                description: `${campaignName} free checkout flight (included)`,
                 quantity: 1,
                 unit_price: 0,
                 amount: 0,
@@ -1169,7 +1172,7 @@ export async function POST(req: Request) {
             event_type: "approved",
             title: `${packageName} Block Time activated`,
             body: blockTimePromo
-              ? `Your ${packageHours} hour Block Time purchase has been confirmed.${promoBonusHours > 0 ? ` Black Friday bonus: +${promoBonusHours} hour${promoBonusHours === 1 ? "" : "s"} added (${creditedHours} hours in total).` : ""}${blockTimePromo.freeCheckout ? " Your free checkout flight is ready to use." : ""}`
+              ? `Your ${packageHours} hour Block Time purchase has been confirmed.${promoBonusHours > 0 ? ` ${campaignName} bonus: +${promoBonusHours} hour${promoBonusHours === 1 ? "" : "s"} added (${creditedHours} hours in total).` : ""}${blockTimePromo.freeCheckout ? " Your free checkout flight is ready to use." : ""}`
               : `Your ${packageHours} hour Block Time purchase has been confirmed and added to your account.`,
             is_read: false,
             email_status: "skipped",

@@ -15,6 +15,7 @@ import {
 } from '@/lib/dashboard/dashboard-action-state'
 import { emitClearanceUpdated } from '@/lib/realtime/emit'
 import { createPerfLogger } from '@/lib/perf/timing'
+import { getCampaignOffers, getCampaignTitle } from '@/lib/promotions'
 import { applyPromotionDashboardCopy } from '@/lib/dashboard/promotion-action-copy'
 
 type BlockTimePackageRow = {
@@ -69,6 +70,7 @@ type BlockTimeSummary = {
     receiptStatus?: string | null
     bonusHours?: number
     isPromotion?: boolean
+    campaignName?: string | null
     freeCheckoutIncluded?: boolean
     canTopup: boolean
   } | null
@@ -325,7 +327,7 @@ export default async function DashboardPage({
         .eq('user_id', user.id)
         .order('purchased_at', { ascending: false })
         .limit(10),
-      // Unused Black Friday free checkout credit (RLS: users read their own).
+      // Unused free checkout credit (RLS: users read their own).
       Promise.resolve(
         supabase
           .from('checkout_credits')
@@ -834,6 +836,7 @@ export default async function DashboardPage({
       .maybeSingle()
     latestHasFreeCheckout = Boolean(creditRow)
   }
+  const latestCampaignName = await getCampaignTitle(supabase, latestPurchase?.promotion_id)
   const latestPurchasePackageName = latestPurchase?.package?.name ?? 'Block Time'
   const latestPurchaseHours = latestPurchase?.package?.hours ?? Number(latestPurchase?.hours_purchased ?? 0)
   const isTopupEligible = Boolean(
@@ -863,6 +866,7 @@ export default async function DashboardPage({
           receiptStatus: latestReceiptStatus,
           bonusHours: Number(latestPurchase.bonus_hours ?? 0),
           isPromotion: Boolean(latestPurchase.promotion_id),
+          campaignName: latestCampaignName,
           freeCheckoutIncluded: latestHasFreeCheckout,
           canTopup: isTopupEligible,
         }
@@ -870,7 +874,7 @@ export default async function DashboardPage({
     }
     : null
 
-  // Black Friday: re-word the hero / next-step card when the pilot holds a promo
+  // Campaign: re-word the hero / next-step card when the pilot holds a promo
   // package (or an unused free checkout credit from one).
   const creditPurchaseId = (availableCheckoutCredit as { purchase_id: string | null } | null)?.purchase_id ?? null
   const promoPurchase =
@@ -879,10 +883,13 @@ export default async function DashboardPage({
       (p) => p.promotion_id && (p.status === 'active' || p.status === 'pending') && Number(p.hours_remaining) > 0,
     ) ??
     null
+  const promoCampaignName =
+    (await getCampaignTitle(supabase, promoPurchase?.promotion_id)) ?? 'Block time'
   const dashboardActionState = applyPromotionDashboardCopy(
     baseDashboardActionState,
     promoPurchase && (promoPurchase.promotion_id || availableCheckoutCredit)
       ? {
+        campaignName: promoCampaignName,
         packageName: promoPurchase.package?.name ?? 'block time package',
         paidHours: Number(promoPurchase.hours_purchased ?? 0),
         bonusHours: Number(promoPurchase.bonus_hours ?? 0),
@@ -913,13 +920,14 @@ export default async function DashboardPage({
         bookingReadiness={bookingReadiness}
         blockTimeSummary={blockTimeSummary}
         allBlockTimePackages={blockTimePackageRows ?? []}
+        campaign={await getCampaignOffers(supabase)}
         initialPackageSlug={selectedBlockTimePackageSlug}
         newlyPurchasedInvoicePdfUrl={newlyPurchasedInvoicePdfUrl}
         flashNotice={
           searchParams?.block_time_purchase === 'success'
             ? {
               kind: 'success',
-              title: latestPurchase?.promotion_id ? 'Black Friday package secured!' : 'Purchase Successful!',
+              title: latestPurchase?.promotion_id ? `${latestCampaignName ?? 'Sale'} package secured!` : 'Purchase Successful!',
               message: latestPurchase?.promotion_id
                 ? `Your ${latestPurchasePackageName} is active with ${Number(latestPurchase.hours_purchased) + Number(latestPurchase.bonus_hours ?? 0)} hours${Number(latestPurchase.bonus_hours ?? 0) > 0 ? ` (incl. ${Number(latestPurchase.bonus_hours)} bonus)` : ''}${availableCheckoutCredit ? ', plus a free checkout flight' : ''}.`
                 : 'Your block time package has been successfully activated.',

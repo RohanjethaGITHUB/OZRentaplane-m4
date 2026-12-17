@@ -277,7 +277,7 @@ export default async function CheckoutPage() {
     documents: (documents ?? []) as UserDocument[],
     hasCheckoutBooking: Boolean(checkoutBooking),
   })
-  // Black Friday: a free checkout credit from a block time purchase.
+  // Campaign offer: a free checkout credit from a block time purchase.
   const { count: freeCheckoutCredits } = await supabase
     .from('checkout_credits')
     .select('id', { count: 'exact', head: true })
@@ -294,7 +294,7 @@ export default async function CheckoutPage() {
             <div>
               <p className="text-sm font-semibold">Your checkout flight is free</p>
               <p className="mt-0.5 text-sm leading-relaxed">
-                It&apos;s included with your Black Friday block time package. Book it below as normal — you won&apos;t be charged for the checkout flight.
+                It&apos;s included with your block time package. Book it below as normal — you won&apos;t be charged for the checkout flight.
               </p>
             </div>
           </div>

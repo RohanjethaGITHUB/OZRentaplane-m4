@@ -46,6 +46,11 @@ type BlockTimeSummary = {
   hoursRemaining: number
   ratePerHour: number
   expiresAt: string
+  packageName?: string
+  hoursPurchased?: number
+  bonusHours?: number
+  /** Campaign the package was bought under, if any. */
+  saleName?: string | null
 }
 
 type Props = {
@@ -292,16 +297,40 @@ export default function AdminSubmitFlightRecordPanel({
       </div>
 
       {activeBlockTime ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
-          <p className="text-sm font-semibold text-emerald-800">
-            Block time customer — flight hours are deducted from their balance.
-          </p>
-          <p className="text-xs text-emerald-700 mt-1">
-            Balance: {activeBlockTime.hoursRemaining.toFixed(1)}h remaining at
-            ${activeBlockTime.ratePerHour.toFixed(2)}/hr (locked rate).
-            {vdoReading != null && vdoReading > 0 && blockTimeOverageHours > 0 && (
-              <> This submission exceeds the balance: {blockTimeCoveredHours.toFixed(2)}h will be
-              deducted and {blockTimeOverageHours.toFixed(2)}h invoiced as overage at the locked rate.</>
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-semibold text-emerald-900">{activeBlockTime.packageName ?? 'Block time'}</p>
+            {activeBlockTime.saleName ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-[#0f2747]">
+                <span className="material-symbols-outlined text-[13px]">sell</span>
+                {activeBlockTime.saleName}
+              </span>
+            ) : (
+              <span className="rounded-full border border-emerald-300 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">Normal package</span>
+            )}
+            {(activeBlockTime.bonusHours ?? 0) > 0 ? (
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                Includes +{activeBlockTime.bonusHours} bonus hr
+              </span>
+            ) : null}
+          </div>
+          <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              { label: 'Package hours', value: (activeBlockTime.bonusHours ?? 0) > 0 ? `${activeBlockTime.hoursPurchased} + ${activeBlockTime.bonusHours} h` : `${activeBlockTime.hoursPurchased ?? 0} h` },
+              { label: 'Balance now', value: `${activeBlockTime.hoursRemaining.toFixed(1)} h` },
+              { label: 'After this flight', value: billedVdoInput > 0 ? `${(activeBlockTime.hoursRemaining - blockTimeCoveredHours).toFixed(1)} h` : '—' },
+              { label: 'Locked rate', value: `$${activeBlockTime.ratePerHour.toFixed(2)}/hr` },
+            ].map((item) => (
+              <div key={item.label} className="rounded-lg bg-white/70 px-3 py-2">
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">{item.label}</dt>
+                <dd className="text-sm font-bold tabular-nums text-[#0f2747]">{item.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2.5 text-xs text-emerald-800">
+            Flight hours come from this package{new Date(activeBlockTime.expiresAt).getTime() ? `, valid until ${new Date(activeBlockTime.expiresAt).toLocaleDateString('en-AU', { timeZone: 'Australia/Sydney', day: 'numeric', month: 'short', year: 'numeric' })}` : ''}.
+            {blockTimeOverageHours > 0 && (
+              <span className="font-semibold text-amber-800"> This flight exceeds the balance: {blockTimeOverageHours.toFixed(2)}h will be invoiced as overage at the locked rate.</span>
             )}
           </p>
         </div>
@@ -399,17 +428,42 @@ export default function AdminSubmitFlightRecordPanel({
         <SectionHeading>B. Billing Rate &amp; Landing Charges</SectionHeading>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {activeBlockTime ? (
+          <div>
+            <p className="mb-2 text-sm font-medium text-[var(--admin-text)]">Landing fees</p>
+            <div role="radiogroup" aria-label="Landing fees" className="grid max-w-md grid-cols-1 gap-2 sm:grid-cols-2">
+              {[
+                { waive: false, title: 'Charge landing fees', body: 'Edit each fee on the right if needed.', amount: `$${(landingSubtotalCents / 100).toFixed(2)}` },
+                { waive: true, title: 'Waive landing fees', body: 'Customer pays nothing for landings.', amount: '$0.00' },
+              ].map((option) => {
+                const selected = (submissionMode === 'waived') === option.waive
+                return (
+                  <button
+                    key={option.title}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={isPending}
+                    onClick={() => setSubmissionMode(option.waive ? 'waived' : 'send_invoice')}
+                    className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${selected ? 'border-[#152d5a] bg-white shadow-sm ring-1 ring-[#152d5a]' : 'border-[var(--admin-border)] bg-[#f7f9fc] hover:bg-white'}`}
+                  >
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-[#152d5a]">{option.title}</span>
+                      <span className="text-sm font-semibold tabular-nums text-[#152d5a]">{option.amount}</span>
+                    </span>
+                    <span className="mt-0.5 block text-xs text-[var(--admin-text-muted)]">{option.body}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          ) : (
           <div>
             <label className="block text-sm font-medium text-[var(--admin-text)] mb-2">
-              Hourly rate {activeBlockTime ? (
-                <span className="ml-1.5 text-[10px] text-[var(--admin-text-muted)] font-normal">
-                  (ignored for block time — locked rate ${activeBlockTime.ratePerHour.toFixed(2)}/hr applies)
-                </span>
-              ) : (
-                <span className="ml-1.5 text-[10px] text-[var(--admin-text-muted)] font-normal">
-                  (Pay As You Fly — no active block time package)
-                </span>
-              )}
+              Hourly rate
+              <span className="ml-1.5 text-[10px] text-[var(--admin-text-muted)] font-normal">
+                (Pay As You Fly — no active block time package)
+              </span>
             </label>
             <div className="relative max-w-xs">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--admin-text-muted)]">$</span>
@@ -424,6 +478,7 @@ export default function AdminSubmitFlightRecordPanel({
               />
             </div>
           </div>
+          )}
 
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -527,21 +582,20 @@ export default function AdminSubmitFlightRecordPanel({
           <SectionHeading>Payment Options</SectionHeading>
           {activeBlockTime && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 leading-relaxed">
-              Block time customer: flight hours are settled from the balance automatically, so the
-              options below apply to the <span className="font-semibold">landing fee invoice</span>.
-              Any overage is always invoiced separately and must be paid (online or marked settled
-              from the customer&apos;s profile) before the customer can book again — it cannot be
-              waived here.
+              Flight hours come from the package, so these options apply to the <span className="font-semibold">landing fee invoice</span> only.
+              Any overage is invoiced separately and cannot be waived here.
             </div>
           )}
           <div className="flex flex-col gap-4">
+            {!(activeBlockTime && submissionMode === 'waived') && (
             <div className="rounded-xl border border-[var(--admin-border)] bg-[#f7f9fc] p-4 space-y-4">
               <p className="text-sm font-medium text-[var(--admin-text)]">Submission mode</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className={`grid grid-cols-1 gap-3 ${activeBlockTime ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
                 {[
                   { value: 'send_invoice' as const, label: 'Send Invoice to Customer' },
                   { value: 'mark_paid' as const, label: 'Mark paid' },
-                  { value: 'waived' as const, label: 'Waived' },
+                  // Block time waives from the "Landing fees" choice above.
+                  ...(activeBlockTime ? [] : [{ value: 'waived' as const, label: 'Waived' }]),
                 ].map((option) => (
                   <button
                     key={option.value}
@@ -559,6 +613,7 @@ export default function AdminSubmitFlightRecordPanel({
                 ))}
               </div>
             </div>
+            )}
 
             {totals && validHourlyRate && (
               <StandardDiscountField
@@ -625,10 +680,10 @@ export default function AdminSubmitFlightRecordPanel({
                   )}
                   {landingSubtotalCents > 0 && (
                     <div className="flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
-                      <span className="text-xs sm:text-sm text-[var(--admin-text-muted)]">Landing charges (invoiced separately)</span>
+                      <span className="text-xs sm:text-sm text-[var(--admin-text-muted)]">{activeBlockTime && discountWaived ? 'Landing charges (waived)' : 'Landing charges (invoiced separately)'}</span>
                       <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
                       <span className="text-xs sm:text-sm font-mono tabular-nums text-[var(--admin-text)] font-semibold sm:font-normal">
-                        ${(landingSubtotalCents / 100).toFixed(2)}
+                        <span className={activeBlockTime && discountWaived ? 'line-through opacity-60' : ''}>${(landingSubtotalCents / 100).toFixed(2)}</span>
                       </span>
                     </div>
                   )}
@@ -641,12 +696,12 @@ export default function AdminSubmitFlightRecordPanel({
                       </span>
                     </div>
                   )}
-                  {discountCents > 0 && (
+                  {(discountCents > 0 || activeBlockTime) && (
                     <div className="border-t border-[var(--admin-border)] pt-3 flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
                       <span className="text-xs sm:text-sm font-semibold text-[var(--admin-text)]">Customer pays</span>
                       <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
                       <span className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#152d5a]">
-                        ${(payableAfterDiscountCents / 100).toFixed(2)}
+                        ${((payableAfterDiscountCents - (activeBlockTime && discountWaived ? landingSubtotalCents : 0)) / 100).toFixed(2)}
                       </span>
                     </div>
                   )}
@@ -657,7 +712,7 @@ export default function AdminSubmitFlightRecordPanel({
 
           {billingBranch.kind === 'waived' ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 space-y-3">
-              <p className="text-sm font-semibold text-amber-800">Payment waived</p>
+              <p className="text-sm font-semibold text-amber-800">{activeBlockTime ? 'Landing fees waived' : 'Payment waived'}</p>
               <textarea
                 value={waiverReason}
                 onChange={(e) => setWaiverReason(e.target.value)}

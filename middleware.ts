@@ -19,6 +19,7 @@ function isAnonymousSkippablePath(pathname: string): boolean {
     '/cessna-172',
     '/checkout-process',
     '/black-friday',
+    '/sale',
     '/pilotRequirements',
     '/safety-disclaimer',
     '/privacy',

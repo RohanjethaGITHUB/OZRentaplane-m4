@@ -205,6 +205,12 @@ export async function GET(request: Request, { params }: { params: { id: string }
         }
       })
 
+      // Landings = what was charged, one line per airport. The flight record's
+      // own total can be empty on admin-submitted flights.
+      const chargedLandings = (lineItems ?? [])
+        .filter((li) => li.type === 'landing_fee')
+        .reduce((sum, li) => sum + Number(li.quantity || 0), 0)
+
       // Admin discount (migration 130): line items are before the discount,
       // invoice totals after it. Separate query, errors ignored.
       if (formattedLineItems.length > 0) {
@@ -278,7 +284,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
           airswitchStart: fr?.air_switch_start,
           airswitchEnd: fr?.air_switch_stop,
           airswitchHours: fr?.air_switch_total,
-          landingsCount: fr?.landings ?? (formattedLineItems.some((li) => li.description.toLowerCase().includes('landing')) ? 1 : null),
+          landingsCount: Math.max(Number(fr?.landings ?? 0), chargedLandings) || null,
         },
       })
 

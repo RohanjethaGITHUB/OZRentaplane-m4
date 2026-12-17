@@ -7,7 +7,7 @@ import { RealtimeProvider } from '@/components/realtime/RealtimeProvider'
 import { DashboardRealtimeListener } from '@/components/realtime/DashboardRealtimeListener'
 import { createPerfLogger } from '@/lib/perf/timing'
 import PromoMarquee from '@/components/marketing/PromoMarquee'
-import { getLivePromotion } from '@/lib/promotions'
+import { campaignTitle, getLivePromotion } from '@/lib/promotions'
 
 // Decorative clouds are client-only — keep them off the critical server path.
 const AtmoClouds = dynamic(() => import('@/components/AtmoClouds'), { ssr: false })
@@ -42,7 +42,7 @@ export default async function CustomerPortalLayout({ children }: { children: Rea
         .from('user_documents')
         .select('id, document_type, status, expiry_date, red_card_expiry_month, red_card_expiry_year')
         .eq('user_id', user.id),
-      // Live sale (Black Friday) → scrolling strip under the portal navbar.
+      // Live campaign → scrolling strip under the portal navbar.
       getLivePromotion(supabase),
     ]),
     (result) => ({
@@ -112,6 +112,7 @@ export default async function CustomerPortalLayout({ children }: { children: Rea
         {promoMarqueeText ? (
           <PromoMarquee
             text={promoMarqueeText}
+            label={campaignTitle(livePromotion!)}
             href="/dashboard/pricing"
             ctaLabel="View packages"
             placement="inline"

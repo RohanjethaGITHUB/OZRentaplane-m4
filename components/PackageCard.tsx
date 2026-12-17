@@ -26,8 +26,9 @@ type Props = {
   /** CTA slot — the consuming page decides what buying means (link, form, button). */
   action?: ReactNode
   className?: string
-  /** Live promotion extras for this package (Black Friday). */
-  promo?: { bonusHours: number; freeCheckout: boolean } | null
+  /** Live promotion extras for this package (campaign). */
+  promo?: {
+    label: string; bonusHours: number; freeCheckout: boolean } | null
 }
 
 function formatAud(value: number, maximumFractionDigits = 0): string {
@@ -131,7 +132,7 @@ export default function PackageCard({
 
       {promo && (promo.bonusHours > 0 || promo.freeCheckout) ? (
         <div className={`mt-4 rounded-xl border px-3 py-2.5 text-center ${dark ? 'border-[#ffcf5c]/40 bg-[#ffcf5c]/10' : 'border-[#f59e0b]/40 bg-[#fffbeb]'}`}>
-          <p className={`text-[10px] font-bold uppercase tracking-[0.18em] ${dark ? 'text-[#ffcf5c]' : 'text-[#b45309]'}`}>Black Friday</p>
+          <p className={`text-[10px] font-bold uppercase tracking-[0.18em] ${dark ? 'text-[#ffcf5c]' : 'text-[#b45309]'}`}>{promo.label}</p>
           {promo.freeCheckout ? (
             <p className={`mt-0.5 text-[13px] font-semibold ${headingColor}`}>Free checkout flight</p>
           ) : null}
