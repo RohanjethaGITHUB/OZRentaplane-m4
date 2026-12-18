@@ -461,6 +461,10 @@ export type UpcomingFlightReminderPayload = {
   bookingType: 'standard' | 'checkout' | string
   hoursUntilFlight: number
   status?: string
+  /** Full start / end with Sydney time zone, and the booked length (admin alert). */
+  startLabel?: string
+  endLabel?: string
+  durationLabel?: string
 }
 
 export type PostFlightRecordPendingPayload = {
@@ -1114,6 +1118,9 @@ export type UpcomingFlightReminderInput = {
   hoursUntilFlight: number
   status?: string
   scheduledStartIso: string
+  startLabel?: string
+  endLabel?: string
+  durationLabel?: string
 }
 
 export async function enqueueUpcomingFlightReminder48hEmails(opts: UpcomingFlightReminderInput) {
@@ -1162,6 +1169,9 @@ export async function enqueueUpcomingFlightReminder48hEmails(opts: UpcomingFligh
         bookingType: opts.bookingType,
         hoursUntilFlight: opts.hoursUntilFlight,
         status: opts.status,
+        startLabel: opts.startLabel,
+        endLabel: opts.endLabel,
+        durationLabel: opts.durationLabel,
       },
     })
   }
@@ -1215,6 +1225,9 @@ export async function enqueueUpcomingFlightReminder12hEmails(opts: UpcomingFligh
         bookingType: opts.bookingType,
         hoursUntilFlight: opts.hoursUntilFlight,
         status: opts.status,
+        startLabel: opts.startLabel,
+        endLabel: opts.endLabel,
+        durationLabel: opts.durationLabel,
       },
     })
   }
@@ -2769,6 +2782,9 @@ export function renderOutboxEmail(job: EmailOutboxJob): SendEmailInput {
       hoursUntilFlight: payload.hoursUntilFlight,
       bookingId: payload.bookingId,
       status: payload.status,
+      startLabel: payload.startLabel,
+      endLabel: payload.endLabel,
+      durationLabel: payload.durationLabel,
     })
     return {
       to: job.recipient_email,

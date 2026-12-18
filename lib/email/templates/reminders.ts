@@ -109,8 +109,11 @@ export function adminUpcomingFlightReminderEmail(params: {
   hoursUntilFlight: number
   bookingId: string
   status?: string
+  startLabel?: string
+  endLabel?: string
+  durationLabel?: string
 }) {
-  const { customerName, customerEmail, customerPhone, pilotArn, bookingRef, aircraft, date, time, bookingType, hoursUntilFlight, bookingId, status } = params
+  const { customerName, customerEmail, customerPhone, pilotArn, aircraft, date, time, bookingType, hoursUntilFlight, bookingId, status, startLabel, endLabel, durationLabel } = params
   const isCheckout = bookingType === 'checkout'
   const bookingTypeLabel = isCheckout ? 'Checkout Flight' : 'Rental Flight'
   const timeframeLabel = hoursUntilFlight <= 18 ? '12h' : '48h'
@@ -126,17 +129,23 @@ export function adminUpcomingFlightReminderEmail(params: {
     details.push({ label: 'Pilot ARN', value: pilotArn })
   }
   details.push(
-    { label: 'Booking Ref', value: bookingRef },
     { label: 'Flight Type', value: bookingTypeLabel },
     { label: 'Aircraft', value: aircraft },
-    { label: 'Scheduled Date', value: date },
-    { label: 'Scheduled Time', value: time },
+  )
+  if (startLabel && endLabel) {
+    details.push({ label: 'Start', value: startLabel }, { label: 'End', value: endLabel })
+    if (durationLabel) details.push({ label: 'Duration', value: durationLabel })
+  } else {
+    // Reminders queued before these fields existed.
+    details.push({ label: 'Scheduled Date', value: date }, { label: 'Scheduled Time', value: time })
+  }
+  details.push(
     { label: 'Hours to Flight', value: `${hoursUntilFlight} hours` },
     { label: 'Status', value: status || 'Confirmed' },
   )
 
   return {
-    subject: `[Admin Alert ${timeframeLabel}] Upcoming ${bookingTypeLabel}: ${customerName} — ${aircraft} (${bookingRef})`,
+    subject: `[Admin Alert ${timeframeLabel}] Upcoming ${bookingTypeLabel}: ${customerName} — ${aircraft}`,
     html: renderBaseTemplate({
       headline: `Upcoming Flight Alert (${timeframeLabel} to Departure)`,
       message: `Operational alert: An upcoming ${bookingTypeLabel.toLowerCase()} is scheduled to depart in approximately ${hoursUntilFlight} hours.`,

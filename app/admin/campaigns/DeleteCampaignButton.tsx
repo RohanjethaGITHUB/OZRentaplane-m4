@@ -43,7 +43,7 @@ export default function DeleteCampaignButton({ id, title }: { id: string; title:
         onConfirm={remove}
         onCancel={() => setOpen(false)}
       >
-        {error ? <p className="text-sm font-medium text-red-700" role="alert">{error}</p> : null}
+        {error ? <p className="mx-6 mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700" role="alert">{error}</p> : null}
       </ConfirmModal>
     </>
   )

@@ -144,15 +144,28 @@ export async function deleteCampaign(promotionId: string): Promise<ActionResult>
     const { data: promo } = await admin.from('promotions').select('is_enabled, starts_at, ends_at').eq('id', promotionId).single()
     if (!promo) return { ok: false, error: 'Campaign not found.' }
     const now = Date.now()
-    if (promo.is_enabled && new Date(promo.starts_at).getTime() <= now) {
-      const endedFor = now - new Date(promo.ends_at).getTime()
-      if (endedFor < 0) return { ok: false, error: 'This sale is running. End it or switch it off before deleting.' }
-      if (endedFor < 24 * 60 * 60 * 1000) return { ok: false, error: 'This sale ended less than a day ago. Try again tomorrow.' }
+    // A running sale must be closed first. Once closed it can be deleted at once,
+    // as long as no customer used it (checked below).
+    if (promo.is_enabled && new Date(promo.starts_at).getTime() <= now && new Date(promo.ends_at).getTime() > now) {
+      return { ok: false, error: 'This sale is running. Close it before deleting.' }
     }
-    for (const table of ['pilot_block_time_purchases', 'block_time_bank_transfer_submissions', 'checkout_credits', 'block_time_bonus_grants']) {
+    const used: string[] = []
+    const checks: [string, string][] = [
+      ['pilot_block_time_purchases', 'package purchase'],
+      ['block_time_bank_transfer_submissions', 'bank transfer receipt'],
+      ['checkout_credits', 'free checkout credit'],
+      ['block_time_bonus_grants', 'bonus hours grant'],
+    ]
+    for (const [table, label] of checks) {
       const { count, error } = await admin.from(table).select('id', { count: 'exact', head: true }).eq('promotion_id', promotionId)
       if (error) return { ok: false, error: error.message }
-      if (count) return { ok: false, error: 'Customers have already used this campaign, so it is kept for the records.' }
+      if (count) used.push(`${count} ${label}${count === 1 ? '' : 's'}`)
+    }
+    if (used.length > 0) {
+      return {
+        ok: false,
+        error: `Cannot delete: customers used this campaign (${used.join(', ')}). It is kept for the records, and deleting it would remove the offer from any receipt still waiting for approval.`,
+      }
     }
     const { error } = await admin.from('promotions').delete().eq('id', promotionId)
     if (error) return { ok: false, error: error.message }

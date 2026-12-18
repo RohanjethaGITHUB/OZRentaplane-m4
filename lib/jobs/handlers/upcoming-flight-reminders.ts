@@ -173,7 +173,23 @@ export async function runUpcomingFlightRemindersSweep(
       timeStyle: 'short',
     })} AEST`
 
+    const flightEnd = new Date(booking.scheduled_end)
+    const fullStamp = (d: Date) => {
+      const day = d.toLocaleDateString('en-AU', { timeZone: 'Australia/Sydney', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+      const clock = d.toLocaleTimeString('en-AU', { timeZone: 'Australia/Sydney', hour: 'numeric', minute: '2-digit' })
+      const zone = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Sydney', timeZoneName: 'short' })
+        .formatToParts(d).find((part) => part.type === 'timeZoneName')?.value ?? ''
+      return `${day}, ${clock} ${zone}`.trim()
+    }
+    const bookedMinutes = Math.max(0, Math.round((flightEnd.getTime() - flightStart.getTime()) / 60000))
+    const durationLabel = bookedMinutes >= 60
+      ? `${Math.floor(bookedMinutes / 60)} hour${Math.floor(bookedMinutes / 60) === 1 ? '' : 's'}${bookedMinutes % 60 ? ` ${bookedMinutes % 60} min` : ''}`
+      : `${bookedMinutes} min`
+
     const payload = {
+      startLabel: fullStamp(flightStart),
+      endLabel: fullStamp(flightEnd),
+      durationLabel,
       bookingId: booking.id,
       customerId: booking.booking_owner_user_id,
       customerName,
