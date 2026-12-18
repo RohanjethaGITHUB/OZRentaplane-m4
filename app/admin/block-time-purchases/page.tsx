@@ -198,7 +198,7 @@ export default async function AdminBlockTimePurchasesPage() {
 
   return (
     <>
-      <div className="mx-auto max-w-[1100px] space-y-7 px-4 pb-8 pt-16 sm:px-6 sm:pt-20 md:px-10 lg:py-9">
+      <div className="mx-auto max-w-[1100px] space-y-7 px-4 pb-8 pt-5 sm:px-6 sm:pt-6 md:px-10 lg:py-9">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#152d5a] text-white shadow-[0_10px_24px_rgba(21,45,90,0.3)]">

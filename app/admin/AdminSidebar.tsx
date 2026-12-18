@@ -301,16 +301,19 @@ export default function AdminSidebar({
 
   return (
     <>
-      <button
-        onClick={() => setMobileMenuOpen((prev) => !prev)}
-        aria-label={mobileMenuOpen ? 'Close admin navigation' : 'Open admin navigation'}
-        aria-expanded={mobileMenuOpen}
-        aria-controls="admin-sidebar-drawer"
-        className="lg:hidden fixed top-4 left-4 z-50 inline-flex h-11 min-w-11 items-center gap-2 rounded-full border border-[rgba(148,163,184,0.20)] bg-[rgba(11,31,58,0.94)] px-4 text-[13px] font-semibold tracking-[0.03em] text-[var(--admin-sidebar-text)] shadow-[0_16px_36px_rgba(2,7,18,0.30)] backdrop-blur-md transition-colors hover:bg-[rgba(14,38,71,0.98)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60"
-      >
-        <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'wght' 300" }}>menu</span>
-        <span className="hidden sm:inline">Menu</span>
-      </button>
+      {/* Mobile top bar: the menu button lives in the page flow, never over content */}
+      <div className="lg:hidden fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-3 border-b border-[var(--admin-sidebar-border)] bg-[var(--admin-sidebar-bg)] px-3">
+        <button
+          onClick={() => setMobileMenuOpen((prev) => !prev)}
+          aria-label={mobileMenuOpen ? 'Close admin navigation' : 'Open admin navigation'}
+          aria-expanded={mobileMenuOpen}
+          aria-controls="admin-sidebar-drawer"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[rgba(148,163,184,0.30)] bg-[rgba(255,255,255,0.06)] text-[var(--admin-sidebar-text)] transition-colors hover:bg-[rgba(255,255,255,0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60"
+        >
+          <span className="material-symbols-outlined text-[24px]" style={{ fontVariationSettings: "'wght' 300" }}>menu</span>
+        </button>
+        <span className="font-serif text-xl font-semibold italic tracking-tight text-[var(--admin-sidebar-text)]">OZ Rent A Plane</span>
+      </div>
 
       {mobileMenuOpen && (
         <div

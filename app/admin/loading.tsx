@@ -1,7 +1,7 @@
 // Skeleton for the /admin overview page
 export default function AdminLoading() {
   return (
-    <div className="admin-command-pilot min-h-full bg-[var(--admin-canvas)] animate-pulse">
+    <div className="admin-command-pilot min-h-full animate-pulse">
       <div className="mx-auto max-w-[1400px] px-4 py-5 sm:px-6 sm:py-6 md:px-8 lg:px-10">
       {/* Page header skeleton */}
       <div className="mb-6 rounded-[var(--admin-radius-module)] border border-[var(--admin-border-default)] bg-[linear-gradient(180deg,rgba(231,239,247,0.98),rgba(242,246,251,0.94))] px-4 py-5 sm:px-6 md:px-8">

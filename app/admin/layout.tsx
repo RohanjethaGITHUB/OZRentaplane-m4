@@ -50,7 +50,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           </Suspense>
           
           {/* Page content */}
-          <main className="flex-1 min-w-0 overflow-y-auto overflow-x-clip bg-[var(--admin-content-bg)] relative lg:pl-72 pb-[env(safe-area-inset-bottom)]">
+          <main className="flex-1 min-w-0 overflow-y-auto overflow-x-clip admin-surface relative max-lg:pt-14 lg:pl-72 pb-[env(safe-area-inset-bottom)]">
             <div className="min-h-full">
               {children}
             </div>

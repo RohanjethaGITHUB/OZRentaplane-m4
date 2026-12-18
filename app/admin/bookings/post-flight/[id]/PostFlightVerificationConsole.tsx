@@ -610,7 +610,7 @@ export default function PostFlightVerificationConsole({
   }
 
   return (
-    <div className="max-w-[1320px] mx-auto p-3 sm:p-6 lg:p-8 pt-16 sm:pt-16 lg:pt-8 space-y-4 sm:space-y-6">
+    <div className="max-w-[1320px] mx-auto p-3 sm:p-6 lg:p-8 pt-3 sm:pt-6 lg:pt-8 space-y-4 sm:space-y-6">
       {/* ── Top Hero matching customer billing dark navy aesthetic ────────────── */}
       <section
         className="relative overflow-hidden rounded-2xl md:rounded-3xl bg-[#0d1b3e] p-4 sm:p-6 md:p-8 text-white shadow-xl border border-blue-900/40"

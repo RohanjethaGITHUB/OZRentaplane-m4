@@ -1192,8 +1192,8 @@ export default async function AdminActionsPage({
   markTotal({ rowCount: sortedActionRows.length })
 
   return (
-    <div className="admin-command-pilot min-h-full bg-[var(--admin-canvas)] text-[var(--admin-text)]">
-      <div className="mx-auto max-w-[1400px] px-4 py-3 pb-24 sm:px-6 sm:py-4 md:px-8 lg:px-10">
+    <div className="admin-command-pilot min-h-full text-[var(--admin-text)]">
+      <div className="mx-auto max-w-[1400px] px-2 py-2 pb-6 sm:px-6 sm:py-4 sm:pb-24 md:px-8 lg:px-10">
         <ActionQueueSection
           actionRows={sortedActionRows}
           unreadMessageCount={unreadMessageCount}

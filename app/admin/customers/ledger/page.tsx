@@ -645,7 +645,7 @@ export default async function CustomerBillingPage({
   )
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb]">
+    <div className="min-h-screen">
       {/* Rich Aviation Hero Header */}
       <section className="relative overflow-hidden bg-gradient-to-br from-[#0a1b33] via-[#0e274c] to-[#152d5a] border-b border-[#152d5a]/20 pt-8 pb-20 sm:pb-24 px-4 sm:px-6 md:px-10">
         {/* Glow & Ambient Lighting */}

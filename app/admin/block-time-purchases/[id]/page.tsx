@@ -131,7 +131,7 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
 
   return (
     <>
-      <div className="mx-auto max-w-[1180px] space-y-5 px-4 pb-8 pt-16 sm:px-6 sm:pt-20 md:px-10 lg:py-9">
+      <div className="mx-auto max-w-[1180px] space-y-5 px-4 pb-8 pt-5 sm:px-6 sm:pt-6 md:px-10 lg:py-9">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             <Link
