@@ -245,6 +245,8 @@ export async function approveBlockTimeBankTransfer(
         .eq('id', purchase.id)
     }
 
+    const saleName = promotionId ? ((await getCampaignTitle(admin, promotionId)) ?? 'Offer') : null
+
     // 4. Paid invoice + line items (idempotent if an invoice already exists).
     let invoice: { id: string; invoice_number: string } | null = null
     let createdInvoice = false
@@ -293,12 +295,12 @@ export async function approveBlockTimeBankTransfer(
         invoice = inserted
         createdInvoice = true
 
-        const campaignName = (await getCampaignTitle(admin, promotionId)) ?? 'Offer'
+        const campaignName = saleName ?? 'Offer'
         const lines: Record<string, unknown>[] = [
           {
             invoice_id: inserted.id,
             type: 'block_time_hours',
-            description: `${packageName} Block Time purchase`,
+            description: saleName ? `${packageName} Block Time purchase (${saleName})` : `${packageName} Block Time purchase (normal package)`,
             quantity: packageHours,
             unit_price: ratePerHour,
             amount: amountPaid,
@@ -379,6 +381,9 @@ export async function approveBlockTimeBankTransfer(
           subtotal,
           gstAmount,
           total,
+          saleName,
+          bonusHours: promoBonusHours,
+          freeCheckout: promoFreeCheckout,
           customerProfile: profile ?? null,
         })
       } catch (pdfErr: any) {
@@ -395,6 +400,9 @@ export async function approveBlockTimeBankTransfer(
           pilotFirstName: profile.first_name?.trim() || profile.full_name?.split(' ')[0]?.trim() || 'Pilot',
           packageName,
           packageHours,
+          saleName,
+          bonusHours: promoBonusHours,
+          freeCheckout: promoFreeCheckout,
           currentBalance: creditedHours,
           ratePerHour,
           expiryDate: expiryLabel,
@@ -427,6 +435,9 @@ export async function approveBlockTimeBankTransfer(
           pilotArn: profile?.pilot_arn || null,
           packageName,
           packageHours,
+          saleName,
+          bonusHours: promoBonusHours,
+          freeCheckout: promoFreeCheckout,
           ratePerHour,
           expiryDate: expiryLabel,
           validityDays,

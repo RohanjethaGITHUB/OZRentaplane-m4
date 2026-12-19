@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { getCampaignTitle } from '@/lib/promotions'
 import { generateBlockTimeInvoicePdf, generateBlockTimeTopupInvoicePdf } from '@/lib/invoices/block-time-pdf'
 
 export const dynamic = 'force-dynamic'
@@ -307,7 +308,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
         await admin
           .from('pilot_block_time_purchases')
           .select(`
-            id, user_id, package_id, hours_purchased, hours_remaining, rate_per_hour, amount_paid, status, purchased_at, activated_at, expires_at, stripe_payment_intent_id,
+            id, user_id, package_id, hours_purchased, hours_remaining, rate_per_hour, amount_paid, status, purchased_at, activated_at, expires_at, stripe_payment_intent_id, bonus_hours, promotion_id,
             package:block_time_packages(id, name, hours, rate_per_hour, validity_days, total_price)
           `)
           .eq('id', params.id)
@@ -432,6 +433,19 @@ export async function GET(request: Request, { params }: { params: { id: string }
       subtotal,
       gstAmount,
       total: amountPaid,
+      saleName: await getCampaignTitle(admin, (purchase as any).promotion_id),
+      bonusHours: Number((purchase as any).bonus_hours ?? 0),
+      freeCheckout: Boolean(
+        (purchase as any).promotion_id &&
+          (
+            await admin
+              .from('invoice_line_items')
+              .select('id')
+              .eq('invoice_id', invoiceId || '')
+              .ilike('description', '%free checkout%')
+              .limit(1)
+          ).data?.length,
+      ),
       customerProfile: ownerProfile || profile,
     })
 

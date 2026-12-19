@@ -61,6 +61,9 @@ export async function POST(req: Request) {
         subtotal,
         gstAmount,
         total,
+        saleName,
+        bonusHours,
+        freeCheckout,
         customerProfile,
       } = body
       result = await generateBlockTimeInvoicePdf({
@@ -77,6 +80,9 @@ export async function POST(req: Request) {
         subtotal,
         gstAmount,
         total,
+        saleName,
+        bonusHours,
+        freeCheckout,
         customerProfile,
       })
     } else if (type === 'block_time_topup') {

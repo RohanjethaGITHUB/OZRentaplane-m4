@@ -33,6 +33,10 @@ export async function generateBlockTimeInvoicePdf(params: {
   subtotal: number
   gstAmount: number
   total: number
+  /** Sale this package was bought in, with what it included. Empty for a normal package. */
+  saleName?: string | null
+  bonusHours?: number
+  freeCheckout?: boolean
   customerProfile: {
     full_name?: string | null
     first_name?: string | null
@@ -56,6 +60,9 @@ export async function generateBlockTimeInvoicePdf(params: {
     subtotal,
     gstAmount,
     total,
+    saleName,
+    bonusHours = 0,
+    freeCheckout = false,
     customerProfile,
   } = params
 
@@ -73,11 +80,19 @@ export async function generateBlockTimeInvoicePdf(params: {
     billToPhone: getPhoneDisplay(customerProfile),
     lineItems: [
       {
-        description: `Block Time Package — ${packageName}`,
+        description: saleName
+          ? `Block Time Package — ${packageName} (${saleName})`
+          : `Block Time Package — ${packageName} (normal package)`,
         quantity: packageHours,
         unitPrice: ratePerHour,
         amount: amountPaid,
       },
+      ...(bonusHours > 0
+        ? [{ description: `${saleName ?? 'Sale'} bonus hours (free)`, quantity: bonusHours, unitPrice: 0, amount: 0 }]
+        : []),
+      ...(freeCheckout
+        ? [{ description: `${saleName ?? 'Sale'} free checkout flight (included)`, quantity: 1, unitPrice: 0, amount: 0 }]
+        : []),
     ],
     subtotal,
     gstAmount,

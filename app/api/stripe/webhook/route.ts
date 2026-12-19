@@ -913,7 +913,10 @@ export async function POST(req: Request) {
         return NextResponse.json({ received: true });
       }
 
-      const invoiceDescription = `${packageName} Block Time purchase`;
+      const campaignName = (await getCampaignTitle(supabase, blockTimePromo?.promotionId)) ?? "Offer";
+      const invoiceDescription = blockTimePromo
+        ? `${packageName} Block Time purchase (${campaignName})`
+        : `${packageName} Block Time purchase (normal package)`;
 
       const { data: invoice, error: invoiceErr } = await supabase
         .from("invoices")
@@ -953,8 +956,6 @@ export async function POST(req: Request) {
         logErr("insert block time invoice line item FAILED", lineItemErr);
         return NextResponse.json({ error: "Payment processing failed" }, { status: 500 });
       }
-
-      const campaignName = (await getCampaignTitle(supabase, blockTimePromo?.promotionId)) ?? "Offer";
 
       if (blockTimePromo) {
         const promoLines = [
@@ -1065,6 +1066,9 @@ export async function POST(req: Request) {
             subtotal: invoiceAmounts.subtotal,
             gstAmount: invoiceAmounts.gstAmount,
             total: invoiceAmounts.total,
+            saleName: blockTimePromo ? campaignName : null,
+            bonusHours: promoBonusHours,
+            freeCheckout: Boolean(blockTimePromo?.freeCheckout),
             customerProfile: profile ?? null,
           });
         } catch (pdfErr: any) {
@@ -1083,6 +1087,9 @@ export async function POST(req: Request) {
             pilotFirstName,
             packageName,
             packageHours,
+            saleName: blockTimePromo ? campaignName : null,
+            bonusHours: promoBonusHours,
+            freeCheckout: Boolean(blockTimePromo?.freeCheckout),
             currentBalance: creditedHours,
             ratePerHour,
             expiryDate: new Date(activationExpiry).toLocaleDateString("en-AU", {
@@ -1132,6 +1139,9 @@ export async function POST(req: Request) {
             pilotArn: profile?.pilot_arn || null,
             packageName,
             packageHours,
+            saleName: blockTimePromo ? campaignName : null,
+            bonusHours: promoBonusHours,
+            freeCheckout: Boolean(blockTimePromo?.freeCheckout),
             ratePerHour,
             expiryDate: new Date(activationExpiry).toLocaleDateString("en-AU", {
               timeZone: "Australia/Sydney",

@@ -49,10 +49,23 @@ function formatMoney(amount: number): string {
   return `$${amount.toLocaleString('en-AU', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 }
 
+/** Shared by the purchase emails: which offer the package came from. */
+type SaleInfo = { saleName?: string | null; bonusHours?: number; freeCheckout?: boolean }
+
+function saleDetails(info: SaleInfo): { label: string; value: string }[] {
+  const rows = [{ label: 'Offer', value: info.saleName ? `${info.saleName} (sale package)` : 'Normal package (no sale)' }]
+  if ((info.bonusHours ?? 0) > 0) rows.push({ label: 'Bonus Hours', value: `+${info.bonusHours} hours (free)` })
+  if (info.freeCheckout) rows.push({ label: 'Free Checkout Flight', value: 'Included' })
+  return rows
+}
+
 export function blockTimePurchaseConfirmedEmail(params: {
   pilotFirstName: string
   packageName: string
   packageHours: number
+  saleName?: string | null
+  bonusHours?: number
+  freeCheckout?: boolean
   currentBalance: number
   ratePerHour: number
   expiryDate: string
@@ -72,12 +85,18 @@ export function blockTimePurchaseConfirmedEmail(params: {
     amountPaid,
     invoiceNumber,
     pdfUrl,
+    saleName,
+    bonusHours,
+    freeCheckout,
   } = params
 
-  const subject = `Block Time Purchase Confirmed — ${packageName} (${packageHours}h) — OZ Rent A Plane`
+  const subject = saleName
+    ? `Block Time Purchase Confirmed — ${packageName} (${packageHours}h) · ${saleName} — OZ Rent A Plane`
+    : `Block Time Purchase Confirmed — ${packageName} (${packageHours}h) — OZ Rent A Plane`
   const details = [
     { label: 'Package', value: packageName },
-    { label: 'Hours Credited', value: `${packageHours} hours` },
+    ...saleDetails({ saleName, bonusHours, freeCheckout }),
+    { label: 'Hours Credited', value: `${packageHours + (bonusHours ?? 0)} hours${(bonusHours ?? 0) > 0 ? ` (${packageHours} + ${bonusHours} bonus)` : ''}` },
     { label: 'Current Balance', value: `${currentBalance} hours` },
     { label: 'Locked Rate', value: `$${ratePerHour}/hr` },
     { label: 'Valid Until', value: `${expiryDate} (${validityDays} days)` },
@@ -126,6 +145,9 @@ export function adminBlockTimePurchaseConfirmedEmail(params: {
   pilotArn?: string | null
   packageName: string
   packageHours: number
+  saleName?: string | null
+  bonusHours?: number
+  freeCheckout?: boolean
   ratePerHour: number
   expiryDate: string
   validityDays: number
@@ -148,16 +170,20 @@ export function adminBlockTimePurchaseConfirmedEmail(params: {
     invoiceNumber,
     pdfUrl,
     userId,
+    saleName,
+    bonusHours,
+    freeCheckout,
   } = params
 
-  const subject = `New Block Time Purchase: ${customerName} — ${packageName} (${packageHours}h) — $${amountPaid.toFixed(2)} AUD`
+  const subject = `New Block Time Purchase: ${customerName} — ${packageName} (${packageHours}h) — ${saleName ?? 'Normal package'} — $${amountPaid.toFixed(2)} AUD`
   const details = [
     { label: 'Customer', value: customerName },
     { label: 'Email', value: customerEmail },
     ...(customerPhone ? [{ label: 'Phone', value: customerPhone }] : []),
     ...(pilotArn ? [{ label: 'Pilot ARN', value: pilotArn }] : []),
     { label: 'Package Purchased', value: packageName },
-    { label: 'Hours Credited', value: `${packageHours} hours` },
+    ...saleDetails({ saleName, bonusHours, freeCheckout }),
+    { label: 'Hours Credited', value: `${packageHours + (bonusHours ?? 0)} hours${(bonusHours ?? 0) > 0 ? ` (${packageHours} + ${bonusHours} bonus)` : ''}` },
     { label: 'Locked Rate', value: `$${ratePerHour}/hr` },
     { label: 'Amount Paid', value: `$${amountPaid.toFixed(2)} AUD` },
     { label: 'Valid Until', value: `${expiryDate} (${validityDays} days)` },
@@ -180,7 +206,7 @@ export function adminBlockTimePurchaseConfirmedEmail(params: {
     subject,
     html: renderBaseTemplate({
       headline: 'New Block Time Package Purchased',
-      message: `${customerName} has purchased a ${packageName} (${packageHours} hours) package for $${amountPaid.toFixed(2)} AUD. Hours have been credited to their account.`,
+      message: `${customerName} has purchased a ${packageName} (${packageHours} hours) package${saleName ? ` in the ${saleName}` : ' (normal package, no sale)'} for $${amountPaid.toFixed(2)} AUD. Hours have been credited to their account.`,
       details,
       extraHtml: extraHtml || undefined,
       ctaLabel: 'View User in Admin',
