@@ -52,6 +52,7 @@ import {
 } from '@/lib/email/templates/reminders'
 import {
   customerWelcomeRegisteredEmail,
+  adminChatMessageCustomerEmail,
   adminNewCustomerRegisteredEmail,
 } from '@/lib/email/templates/account'
 import {
@@ -121,6 +122,7 @@ export type EmailOutboxEventType =
   | 'admin_upcoming_flight_alert_48h'
   | 'upcoming_flight_reminder_12h'
   | 'admin_upcoming_flight_alert_12h'
+  | 'admin_chat_message'
 
 type BookingConfirmedPayload = {
   bookingId: string
@@ -447,6 +449,13 @@ type AdminCheckoutProposalDecisionPayload = {
   declineReason?: string | null
 }
 
+type AdminChatMessagePayload = {
+  customerId: string
+  customerName: string
+  customerEmail: string
+  messageBody: string
+}
+
 export type UpcomingFlightReminderPayload = {
   bookingId: string
   customerId?: string | null
@@ -555,6 +564,7 @@ export type EmailOutboxPayload =
   | (UpcomingFlightReminderPayload & { kind: 'admin_upcoming_flight_alert_48h' })
   | (UpcomingFlightReminderPayload & { kind: 'upcoming_flight_reminder_12h' })
   | (UpcomingFlightReminderPayload & { kind: 'admin_upcoming_flight_alert_12h' })
+  | (AdminChatMessagePayload & { kind: 'admin_chat_message' })
 
 export type EmailOutboxJob = {
   id: string
@@ -1121,6 +1131,30 @@ export type UpcomingFlightReminderInput = {
   startLabel?: string
   endLabel?: string
   durationLabel?: string
+}
+
+/** Email the customer a chat message the admin just sent. One job per message. */
+export async function enqueueAdminChatMessageEmail(opts: {
+  eventId: string
+  customerId: string
+  customerName: string
+  customerEmail: string
+  messageBody: string
+}) {
+  await enqueueEmailJobs([
+    {
+      eventType: 'admin_chat_message',
+      recipientEmail: opts.customerEmail,
+      idempotencyKey: `admin-chat-message:${opts.eventId}`,
+      payload: {
+        kind: 'admin_chat_message',
+        customerId: opts.customerId,
+        customerName: opts.customerName,
+        customerEmail: opts.customerEmail,
+        messageBody: opts.messageBody,
+      },
+    },
+  ])
 }
 
 export async function enqueueUpcomingFlightReminder48hEmails(opts: UpcomingFlightReminderInput) {
@@ -2349,6 +2383,22 @@ export function renderOutboxEmail(job: EmailOutboxJob): SendEmailInput {
       entityType: 'invoice',
       entityId: payload.invoiceId,
       metadata: { customerEmail: payload.customerEmail, invoiceNumber: payload.invoiceNumber },
+    }
+  }
+
+  if (job.event_type === 'admin_chat_message' && payload.kind === 'admin_chat_message') {
+    const template = adminChatMessageCustomerEmail({
+      customerName: payload.customerName,
+      messageBody: payload.messageBody,
+    })
+    return {
+      to: job.recipient_email,
+      subject: template.subject,
+      html: template.html,
+      eventType: 'admin_chat_message',
+      entityType: 'user',
+      entityId: payload.customerId,
+      metadata: { customerEmail: payload.customerEmail },
     }
   }
 

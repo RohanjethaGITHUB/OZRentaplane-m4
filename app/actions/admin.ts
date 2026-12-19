@@ -21,6 +21,7 @@ import {
 import type { ThreadSummary, VerificationEvent, ActorRole, RequestKind } from '@/lib/supabase/types'
 import type { AdminThreadListFilter, AdminThreadListPage } from '@/lib/chat/admin-threads'
 import { ADMIN_THREAD_PAGE_SIZE } from '@/lib/chat/admin-threads'
+import { enqueueAdminChatMessageEmail } from '@/lib/email/outbox'
 import {
   MID_FLOW_CHECKOUT_STATUSES,
   OVERRIDE_APPROVABLE_DOC_TYPES,
@@ -374,7 +375,14 @@ export async function sendAdminChatMessage(
 
   const { supabase, adminId } = await requireAdmin()
 
-  const { error } = await supabase
+  const { data: customer } = await supabase
+    .from('profiles')
+    .select('full_name, email')
+    .eq('id', customerId)
+    .maybeSingle()
+  const customerEmail = customer?.email?.trim() || null
+
+  const { data: inserted, error } = await supabase
     .from('verification_events')
     .insert({
       user_id:       customerId,
@@ -385,13 +393,32 @@ export async function sendAdminChatMessage(
       to_status:     null,
       title:         'Message from Admin',
       body:          message.trim(),
-      email_status:  'skipped',
+      email_status:  customerEmail ? 'pending' : 'skipped',
       admin_read_at: new Date().toISOString(), // admin sent it, so already read by admin
     })
+    .select('id')
+    .single()
 
-  if (error) {
+  if (error || !inserted) {
     console.error('[sendAdminChatMessage] Insert failed:', error)
     throw new Error('Failed to send message. Please try again.')
+  }
+
+  // Also email the customer. The chat message is already saved, so an email
+  // problem must never make the send fail.
+  if (customerEmail) {
+    try {
+      await enqueueAdminChatMessageEmail({
+        eventId: inserted.id,
+        customerId,
+        customerName: customer?.full_name?.trim() || 'Pilot',
+        customerEmail,
+        messageBody: message.trim(),
+      })
+    } catch (emailErr) {
+      console.error('[sendAdminChatMessage] Email enqueue failed (non-fatal):', emailErr)
+      await supabase.from('verification_events').update({ email_status: 'failed' }).eq('id', inserted.id)
+    }
   }
 
   revalidatePath(`/admin/users/${customerId}`)

@@ -1,4 +1,4 @@
-import { renderBaseTemplate } from './base-template'
+import { escapeHtml, renderBaseTemplate } from './base-template'
 import { getAppUrl } from '../app-url'
 
 const appUrl = getAppUrl()
@@ -70,6 +70,21 @@ export function adminNewCustomerRegisteredEmail(params: {
       ],
       ctaLabel: 'View Customer Profile',
       ctaUrl: `${appUrl}/admin/users/${customerId}`,
+    }),
+  }
+}
+
+/** A chat message the admin wrote to a customer, sent as an email as well. */
+export function adminChatMessageCustomerEmail(params: { customerName: string; messageBody: string }) {
+  const name = params.customerName?.trim() || 'Pilot'
+  return {
+    subject: 'New message from OZ Rent A Plane',
+    html: renderBaseTemplate({
+      headline: 'You have a new message',
+      message: `Hi ${name}, the OZ Rent A Plane team sent you a message:`,
+      extraHtml: `<div style="margin:0 0 20px;padding:14px 16px;background:#f8fafc;border-left:4px solid #facc15;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap;">${escapeHtml(params.messageBody)}</div>`,
+      ctaLabel: 'Open Messages',
+      ctaUrl: `${appUrl}/dashboard/messages`,
     }),
   }
 }

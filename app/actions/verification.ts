@@ -330,6 +330,30 @@ export async function getCustomerUnreadMessageCount(): Promise<number> {
   return count ?? 0
 }
 
+/** Unread count plus a short preview of the newest unread admin message (for the nav pop-up). */
+export async function getCustomerUnreadMessageSummary(): Promise<{ count: number; preview: string | null }> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser()
+  if (authError || !user) return { count: 0, preview: null }
+
+  const { data, count } = await supabase
+    .from('verification_events')
+    .select('body', { count: 'exact' })
+    .eq('user_id', user.id)
+    .eq('actor_role', 'admin')
+    .in('event_type', ['message', 'on_hold'])
+    .eq('is_read', false)
+    .not('body', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+
+  const body = (data?.[0]?.body as string | null | undefined)?.trim() ?? ''
+  return { count: count ?? 0, preview: body ? (body.length > 110 ? `${body.slice(0, 110)}…` : body) : null }
+}
+
 // ─── Save last flight review date ─────────────────────────────────────────────
 // Customer records their most recent flight review date.
 // Stored on profiles.last_flight_date — shared between the Documents page,

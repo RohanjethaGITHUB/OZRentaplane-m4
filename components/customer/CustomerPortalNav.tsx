@@ -5,7 +5,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { getCustomerUnreadMessageCount } from '@/app/actions/verification'
+import { getCustomerUnreadMessageCount, getCustomerUnreadMessageSummary } from '@/app/actions/verification'
 import { useRealtimeEvent } from '@/hooks/useRealtimeEvent'
 
 type PortalLink = {
@@ -68,6 +68,10 @@ export default function CustomerPortalNav({
   const supabase = createClient()
   const [menuOpen, setMenuOpen] = useState(false)
   const [unreadCount, setUnreadCount] = useState(unreadMessageCount)
+  const [toast, setToast] = useState<{ count: number; preview: string | null } | null>(null)
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const unreadCountRef = useRef(unreadMessageCount)
+  unreadCountRef.current = unreadCount
   const containerRef = useRef<HTMLDivElement | null>(null)
   const unreadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pathnameRef = useRef(pathname)
@@ -90,8 +94,13 @@ export default function CustomerPortalNav({
   useEffect(() => {
     return () => {
       if (unreadTimerRef.current) clearTimeout(unreadTimerRef.current)
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    if (pathname?.startsWith('/dashboard/messages')) setToast(null)
+  }, [pathname])
 
   // Soft badge sync — avoids full dashboard RSC refresh on every chat event.
   useRealtimeEvent('chat:message', () => {
@@ -102,8 +111,16 @@ export default function CustomerPortalNav({
     }
     if (unreadTimerRef.current) clearTimeout(unreadTimerRef.current)
     unreadTimerRef.current = setTimeout(() => {
-      void getCustomerUnreadMessageCount()
-        .then(setUnreadCount)
+      void getCustomerUnreadMessageSummary()
+        .then(({ count, preview }) => {
+          const previous = unreadCountRef.current
+          setUnreadCount(count)
+          if (count > previous && !pathnameRef.current?.startsWith('/dashboard/messages')) {
+            setToast({ count, preview })
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+            toastTimerRef.current = setTimeout(() => setToast(null), 9000)
+          }
+        })
         .catch(() => {
           /* non-critical */
         })
@@ -250,7 +267,11 @@ export default function CustomerPortalNav({
 
             <Link
               href="/dashboard/messages"
-              className="relative inline-flex items-center justify-center w-10 h-10 rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors"
+              className={`relative inline-flex items-center justify-center w-10 h-10 rounded-full transition-colors ${
+                unreadCount > 0
+                  ? 'bg-amber-400 text-[#0d1e34] hover:bg-amber-300 shadow-[0_0_0_3px_rgba(251,191,36,0.25)]'
+                  : 'text-white/80 hover:text-white hover:bg-white/10'
+              }`}
               aria-label={unreadCount > 0 ? `Messages, ${unreadCount} unread` : 'Messages'}
             >
               <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
@@ -258,11 +279,50 @@ export default function CustomerPortalNav({
               </span>
               {unreadCount > 0 && (
                 <span
-                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0d1e34]"
+                  className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center"
                   aria-hidden="true"
-                />
+                >
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-70" />
+                  <span className="relative inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-[#0d1e34]">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                </span>
               )}
             </Link>
+
+            {toast && (
+              <div
+                role="status"
+                className="fixed left-3 right-3 top-[72px] z-[100] sm:left-auto sm:right-5 sm:w-[360px] rounded-xl border-l-4 border-amber-400 bg-white p-4 shadow-2xl"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="material-symbols-outlined mt-0.5 text-[22px] text-amber-500" aria-hidden="true">
+                    mark_chat_unread
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-[#0d1e34]">New message from OZ Rent A Plane</p>
+                    {toast.preview && (
+                      <p className="mt-1 line-clamp-2 text-[13px] text-slate-600">{toast.preview}</p>
+                    )}
+                    <Link
+                      href="/dashboard/messages"
+                      onClick={() => setToast(null)}
+                      className="mt-2 inline-block text-[13px] font-bold text-[#1a4fd6] hover:underline"
+                    >
+                      View message
+                    </Link>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setToast(null)}
+                    className="text-slate-400 hover:text-slate-600"
+                    aria-label="Dismiss"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="relative" ref={containerRef}>
               <button
