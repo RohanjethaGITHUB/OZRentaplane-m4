@@ -282,18 +282,20 @@ export default function BlockTimeTopupCard({
 
           {method === 'bank_transfer' ? (
             <div className="mt-3 space-y-3 rounded-xl border border-[#152d5a]/10 bg-white p-3.5 sm:p-4">
-              <p className="text-[12px] leading-relaxed text-[#4b6390]">
-                1. Transfer <span className="font-semibold text-[#152d5a]">{cost !== null && !belowMinimum ? formatAud(cost) : '—'}</span> to
-                the account below using the reference shown. 2. Upload your receipt. The hours are added once the team
-                verifies the payment.
-              </p>
+              <ol className="list-decimal space-y-1 pl-4 text-[12px] leading-relaxed text-[#4b6390]">
+                <li>
+                  Transfer <span className="font-semibold text-[#152d5a]">{cost !== null && !belowMinimum ? formatAud(cost) : '—'}</span> to
+                  the account below using the reference shown.
+                </li>
+                <li>Upload your receipt. The hours are added once the team verifies the payment.</li>
+              </ol>
               {bankState ? (
                 <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[12px] sm:grid-cols-2">
-                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">Bank</dt><dd className="font-semibold text-[#152d5a]">{bankState.bank.bankName}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">Account name</dt><dd className="font-semibold text-[#152d5a]">{bankState.bank.accountName}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">BSB</dt><dd className="font-mono font-semibold text-[#152d5a]">{bankState.bank.bsb}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-[#4b6390]">Account no.</dt><dd className="font-mono font-semibold text-[#152d5a]">{bankState.bank.accountNumber}</dd></div>
-                  <div className="flex justify-between gap-3 sm:col-span-2"><dt className="text-[#4b6390]">Reference</dt><dd className="font-mono font-bold text-[#152d5a]">{bankState.suggestedReference}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="shrink-0 text-[#4b6390]">Bank</dt><dd className="min-w-0 break-words text-right font-semibold text-[#152d5a]">{bankState.bank.bankName}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="shrink-0 text-[#4b6390]">Account name</dt><dd className="min-w-0 break-words text-right font-semibold text-[#152d5a]">{bankState.bank.accountName}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="shrink-0 text-[#4b6390]">BSB</dt><dd className="min-w-0 break-words text-right font-mono font-semibold text-[#152d5a]">{bankState.bank.bsb}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="shrink-0 text-[#4b6390]">Account no.</dt><dd className="min-w-0 break-words text-right font-mono font-semibold text-[#152d5a]">{bankState.bank.accountNumber}</dd></div>
+                  <div className="flex justify-between gap-3 sm:col-span-2"><dt className="shrink-0 text-[#4b6390]">Reference</dt><dd className="min-w-0 break-words text-right font-mono font-bold text-[#152d5a]">{bankState.suggestedReference}</dd></div>
                 </dl>
               ) : (
                 <p className="text-[12px] text-[#4b6390]">Loading bank details…</p>
@@ -318,7 +320,7 @@ export default function BlockTimeTopupCard({
               onClick={handleTopup}
               disabled={!canSubmit}
               aria-busy={isPending || undefined}
-              className="w-full sm:w-auto rounded-xl bg-[#f59e0b] px-6 py-3 text-[12px] font-bold uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#e08c00] disabled:cursor-not-allowed disabled:opacity-60 flex items-center justify-center gap-2 text-center"
+              className="w-full sm:w-auto rounded-xl bg-[#f59e0b] px-3 sm:px-6 py-3 text-[12px] font-bold uppercase tracking-[0.04em] sm:tracking-[0.12em] text-white transition-colors hover:bg-[#e08c00] disabled:cursor-not-allowed disabled:opacity-60 flex items-center justify-center gap-2 text-center"
             >
               <LoadingButtonContent loading={isPending} loadingLabel={method === 'bank_transfer' ? 'Uploading…' : 'Starting…'}>
                 {method === 'bank_transfer'

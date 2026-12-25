@@ -45,6 +45,7 @@ import {
   emitBlockTimeUpdated,
 } from '@/lib/realtime/emit'
 import { requestPdfGeneration } from '@/lib/invoices/request-pdf'
+import { registerXeroInvoiceForSubmission } from '@/lib/xero/hooks'
 import type {
   CreateBookingInput,
   SubmitFlightRecordInput,
@@ -1238,14 +1239,24 @@ export async function submitAndPayPostFlight(
     }
 
     if (input.payment_method === 'bank_transfer' && input.bank_transfer_receipt_path && invoiceId) {
-      await adminSupabase.from('booking_bank_transfer_submissions').insert({
-        invoice_id: invoiceId,
-        booking_id: input.booking_id,
-        customer_id: userId,
-        reference: input.bank_transfer_reference?.trim() || invoiceNumber,
-        receipt_storage_path: input.bank_transfer_receipt_path,
-        status: 'pending_review',
-      })
+      const { data: insertedSubmission } = await adminSupabase
+        .from('booking_bank_transfer_submissions')
+        .insert({
+          invoice_id: invoiceId,
+          booking_id: input.booking_id,
+          customer_id: userId,
+          reference: input.bank_transfer_reference?.trim() || invoiceNumber,
+          receipt_storage_path: input.bank_transfer_receipt_path,
+          status: 'pending_review',
+        })
+        .select('id')
+        .single()
+
+      // Matching Xero invoice (carries the reference the customer used). It is
+      // never auto-approved while the flight readings await the admin's review.
+      if (insertedSubmission?.id) {
+        await registerXeroInvoiceForSubmission({ table: 'booking_bank_transfer_submissions', submissionId: insertedSubmission.id })
+      }
     }
   }
 

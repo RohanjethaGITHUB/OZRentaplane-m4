@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { createHash, randomInt } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendEmail } from '@/lib/email/send-email'
 import {
@@ -13,6 +14,91 @@ import { requestPdfGeneration } from '@/lib/invoices/request-pdf'
 import { emitBlockTimeUpdated, emitBookingChanged, emitClearanceUpdated, emitOpsChanged, emitPaymentUpdated } from '@/lib/realtime/emit'
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'devjamaviation@gmail.com'
+
+// ─── Unique payment references ───────────────────────────────────────────────
+// "OZ-" (package) or "TU-" (top-up) + name (letters, max 8) + "-" + a 6-character
+// code, e.g. "OZ-JOHNSMIT-7K3QXP". At most 18 characters (the common bank
+// reference limit). The code avoids look-alike characters (0/O, 1/I/L) so it
+// is easy to type into a banking app. Every new reference is checked against
+// all references already stored; package references are also protected by a
+// unique index (migration 134).
+
+const REFERENCE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+
+function referenceNamePart(fullName: string | null | undefined): string {
+  const letters = (fullName ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z]/g, '')
+    .toUpperCase()
+    .slice(0, 8)
+  return letters.length >= 2 ? letters : 'PILOT'
+}
+
+function codeFromBytes(bytes: Buffer, length = 6): string {
+  let out = ''
+  for (let i = 0; i < length; i++) out += REFERENCE_ALPHABET[bytes[i] % REFERENCE_ALPHABET.length]
+  return out
+}
+
+/** Is this reference already used by any block time purchase or receipt? */
+export async function blockTimeReferenceInUse(admin: SupabaseClient, reference: string): Promise<boolean> {
+  const [{ data: onPurchase, error: purchaseErr }, { data: onReceipt }] = await Promise.all([
+    admin.from('pilot_block_time_purchases').select('id').eq('payment_reference', reference).limit(1).maybeSingle(),
+    admin.from('block_time_bank_transfer_submissions').select('id').eq('reference', reference).limit(1).maybeSingle(),
+  ])
+  // 42703 = column missing (migration 134 not run yet): only receipts can be checked.
+  if (purchaseErr && purchaseErr.code !== '42703') throw new Error(purchaseErr.message)
+  return Boolean(onPurchase || onReceipt)
+}
+
+/** A new, never-used package reference ("OZ-NAME-XXXXXX"). */
+export async function newBlockTimePurchaseReference(admin: SupabaseClient, fullName: string | null | undefined): Promise<string> {
+  const name = referenceNamePart(fullName)
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = Array.from({ length: 6 }, () => REFERENCE_ALPHABET[randomInt(REFERENCE_ALPHABET.length)]).join('')
+    const ref = `OZ-${name}-${code}`
+    if (!(await blockTimeReferenceInUse(admin, ref))) return ref
+  }
+  throw new Error('Could not create a unique payment reference. Please try again.')
+}
+
+/**
+ * The top-up reference for a package's next top-up ("TU-NAME-XXXXXX"). Stable:
+ * the same value on every page load until that top-up's receipt is in, so the
+ * customer can transfer first and upload later. When the admin asked for a new
+ * receipt, the earlier reference is kept (the money was sent with it).
+ */
+export async function blockTimeTopupReferenceFor(
+  admin: SupabaseClient,
+  purchaseId: string,
+  fullName: string | null | undefined,
+): Promise<string> {
+  const { data: topups } = await admin
+    .from('block_time_bank_transfer_submissions')
+    .select('id, status, reference')
+    .eq('purchase_id', purchaseId)
+    .eq('kind', 'topup')
+    .order('submitted_at', { ascending: false })
+  const list = topups ?? []
+  if (list[0]?.status === 'resubmission_requested' && list[0].reference) return list[0].reference as string
+
+  const name = referenceNamePart(fullName)
+  for (let salt = 0; salt < 20; salt++) {
+    const digest = createHash('sha256').update(`topup:${purchaseId}:${list.length}:${salt}`).digest()
+    const ref = `TU-${name}-${codeFromBytes(digest)}`
+    if (!(await blockTimeReferenceInUse(admin, ref))) return ref
+  }
+  throw new Error('Could not create a unique top-up reference. Please try again.')
+}
+
+/** The reference shown for a package: the stored one, or (older purchases) the original formula. */
+export function blockTimePurchaseReference(
+  purchase: { id: string; purchased_at?: string | Date | null; payment_reference?: string | null },
+  fullName: string | null | undefined,
+): string {
+  return purchase.payment_reference || blockTimeTransferReference(fullName, purchase.id, purchase.purchased_at)
+}
 
 /**
  * Payment reference the customer puts on the transfer:
@@ -119,7 +205,8 @@ function one<T>(value: T | T[] | null | undefined): T | null {
 export async function approveBlockTimeBankTransfer(
   admin: SupabaseClient,
   submissionId: string,
-  adminUserId: string,
+  /** null = approved automatically (payment confirmed in Xero). */
+  adminUserId: string | null,
 ) {
   // 1. Claim the submission. Only one reviewer can win this.
   const { data: claimed, error: claimErr } = await admin
@@ -460,7 +547,7 @@ export async function approveBlockTimeBankTransfer(
 
       await admin.from('verification_events').insert({
         user_id: purchase.user_id,
-        actor_role: 'admin',
+        actor_role: adminUserId ? 'admin' : 'system',
         event_type: 'approved',
         title: `${packageName} Block Time activated`,
         body:
@@ -504,7 +591,8 @@ export async function approveBlockTimeBankTransfer(
 export async function approveBlockTimeTopupBankTransfer(
   admin: SupabaseClient,
   submissionId: string,
-  adminUserId: string,
+  /** null = approved automatically (payment confirmed in Xero). */
+  adminUserId: string | null,
 ) {
   const { data: claimed, error: claimErr } = await admin
     .from('block_time_bank_transfer_submissions')
@@ -710,7 +798,7 @@ export async function approveBlockTimeTopupBankTransfer(
 
     await admin.from('verification_events').insert({
       user_id: topup.out_user_id,
-      actor_role: 'admin',
+      actor_role: adminUserId ? 'admin' : 'system',
       event_type: 'approved',
       title: 'Block Time top-up added',
       body: `Your bank transfer was verified and ${Number(topup.out_hours_added)} hours were added to your ${topup.out_package_name} package. New balance: ${Number(topup.out_new_hours_remaining).toFixed(1)} hours, expires ${expiryLabel}.`,

@@ -2251,6 +2251,7 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
                   customerCreditCents={customerCreditCents}
                   defaultHourlyRate={defaultHourlyRate}
                   bankDetails={postFlightBankDetails}
+                  bookingReference={bookingRef ?? null}
                   initialRecord={postFlightRecord ? {
                     vdo_total: postFlightRecord.vdo_total,
                     air_switch_total: postFlightRecord.air_switch_total,

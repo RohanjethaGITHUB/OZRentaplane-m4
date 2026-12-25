@@ -17,6 +17,8 @@ import { sendEmail } from "@/lib/email/send-email";
 import { paymentConfirmedEmail, flightPaymentSettledEmail } from "@/lib/email/templates/payment";
 import { settleCheckoutInvoiceManually } from "@/lib/payments/settle-checkout-invoice";
 import { generateStandardBookingInvoicePdf } from "@/lib/invoices/standard-booking-pdf";
+import { approveCheckoutBankTransferCore } from "@/lib/payments/bank-transfer-approval";
+import { markXeroLinkManuallyApproved, notifyXeroPayableChanged, registerXeroInvoiceForSubmission } from "@/lib/xero/hooks";
 import {
   emitPaymentUpdated,
   emitBookingChanged,
@@ -795,7 +797,7 @@ export async function submitBankTransferProof(
   }
 
   // Create submission record
-  const { error: dbError } = await supabase
+  const { data: insertedSubmission, error: dbError } = await supabase
     .from("checkout_bank_transfer_submissions")
     .insert({
       invoice_id: invoiceId,
@@ -804,7 +806,9 @@ export async function submitBankTransferProof(
       reference,
       receipt_storage_path: filePath,
       status: "pending_review",
-    });
+    })
+    .select("id")
+    .single();
 
   if (dbError) {
     console.error("DB insert error:", dbError);
@@ -883,6 +887,11 @@ export async function submitBankTransferProof(
     }).catch((error) => console.error("[submitBankTransferProof] admin email failed:", error));
   }
 
+  // Xero: create the matching invoice (never blocks or fails the upload).
+  if (insertedSubmission?.id) {
+    await registerXeroInvoiceForSubmission({ table: "checkout_bank_transfer_submissions", submissionId: insertedSubmission.id });
+  }
+
   revalidatePath(`/dashboard/bookings/${bookingId}`);
 
   void emitPaymentUpdated({ userId: user.id, bookingId, invoiceId });
@@ -896,182 +905,10 @@ export async function adminApproveBankTransfer(submissionId: string, bookingId: 
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) throw new Error("Unauthorized");
 
-  const { error } = await supabase.rpc("approve_bank_transfer_atomic", {
-    p_submission_id: submissionId,
-  });
-
-  if (error) {
-    console.error("Failed to approve bank transfer:", error);
-    throw new Error(error.message || "Failed to approve bank transfer.");
-  }
-
-  // Notify customer — mirror the same outcome-aware copy as the Stripe webhook
-  try {
-    const { data: sub } = await supabase
-      .from("checkout_bank_transfer_submissions")
-      .select("customer_id, invoice_id")
-      .eq("id", submissionId)
-      .single();
-
-    if (sub) {
-      const { data: inv } = await supabase
-        .from("checkout_invoices")
-        .select("checkout_outcome")
-        .eq("id", sub.invoice_id)
-        .single();
-
-      const outcome = inv?.checkout_outcome as string | null;
-      let notifTitle = "Bank transfer payment confirmed";
-      let notifBody  = "Your bank transfer has been approved and your invoice is now paid.";
-
-      if (outcome === "cleared_to_fly") {
-        notifTitle = "Bank transfer confirmed — you're cleared to fly";
-        notifBody  = "Your bank transfer has been approved. Aircraft bookings are now available.";
-      } else if (outcome === "additional_checkout_required") {
-        notifTitle = "Bank transfer confirmed — additional checkout required";
-        notifBody  = "Your bank transfer has been approved. An additional checkout session is required before you can be cleared to fly.";
-      } else if (outcome === "checkout_reschedule_required") {
-        notifTitle = "Bank transfer confirmed — reschedule required";
-        notifBody  = "Your bank transfer has been approved. You can now book another checkout session when you are ready.";
-      } else if (outcome === "not_currently_eligible") {
-        notifTitle = "Bank transfer confirmed";
-        notifBody  = "Your bank transfer has been approved. Based on your assessment, further training with a qualified instructor is required before you can continue with aircraft hire.";
-      }
-
-      await supabase.from("verification_events").insert({
-        user_id:      sub.customer_id,
-        actor_role:   "admin",
-        event_type:   "approved",
-        title:        notifTitle,
-        body:         notifBody,
-        is_read:      false,
-        email_status: "pending",
-      });
-
-      const [{ data: profile }, { data: bookingRecord }, { data: invRecord }] = await Promise.all([
-        supabase.from("profiles").select("email, full_name").eq("id", sub.customer_id).single(),
-        supabase
-          .from("bookings")
-          .select("booking_reference, scheduled_start, aircraft_id, aircraft:aircraft_id(registration, aircraft_type)")
-          .eq("id", bookingId)
-          .maybeSingle(),
-        supabase
-          .from("checkout_invoices")
-          .select("amount_cents, subtotal_cents, invoice_number")
-          .eq("id", sub.invoice_id)
-          .maybeSingle(),
-      ]);
-
-      let pdfResult: any = null;
-      try {
-        const { generateCheckoutBookingInvoicePdf } = await import("@/lib/invoices/checkout-booking-pdf");
-        pdfResult = await generateCheckoutBookingInvoicePdf({
-          supabase,
-          bookingId,
-          invoiceId: sub.invoice_id,
-        });
-      } catch (pdfErr) {
-        console.warn("[adminApproveBankTransfer] PDF generation failed (non-fatal):", pdfErr);
-      }
-
-      if (profile?.email) {
-        const aircraftData = Array.isArray(bookingRecord?.aircraft)
-          ? bookingRecord.aircraft[0]
-          : bookingRecord?.aircraft;
-        const rawType = aircraftData?.aircraft_type || (aircraftData as any)?.model || 'Cessna 172N'
-        const cleanType = rawType.replace(/^Cessna 172$/, 'Cessna 172N')
-        const aircraftLabel = aircraftData?.registration
-          ? `${cleanType} (${aircraftData.registration})`
-          : "Cessna 172N (VH-KZG)";
-
-        const flightDateFormatted = bookingRecord?.scheduled_start
-          ? new Date(bookingRecord.scheduled_start).toLocaleDateString("en-AU", {
-              timeZone: "Australia/Sydney",
-              dateStyle: "full",
-            })
-          : null;
-
-        const amountCents = invRecord?.amount_cents ?? invRecord?.subtotal_cents ?? 25000;
-        const amountFormatted = `$${(amountCents / 100).toFixed(2)} AUD`;
-        const invoiceNumber = invRecord?.invoice_number ?? null;
-
-        const template = flightPaymentSettledEmail({
-          bookingId,
-          bookingReference: bookingRecord?.booking_reference ?? null,
-          flightDate: flightDateFormatted,
-          aircraft: aircraftLabel,
-          amountPaid: amountFormatted,
-          paymentMethod: "bank_transfer",
-          invoiceNumber,
-          pdfUrl: pdfResult?.pdfUrl ?? null,
-          message: notifBody,
-        });
-
-        await sendEmail({
-          to: profile.email,
-          subject: template.subject,
-          html: template.html,
-          eventType: "payment_confirmed",
-          entityType: "checkout",
-          entityId: bookingId,
-          metadata: { outcome: outcome ?? null },
-          attachments: pdfResult ? [pdfResult.attachment] : undefined,
-        }).catch((error) => console.error("[adminApproveBankTransfer] customer email failed:", error));
-
-        const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'devjamaviation@gmail.com';
-        if (ADMIN_EMAIL) {
-          const { adminFlightPaymentSettledEmail } = await import("@/lib/email/templates/payment");
-          const adminTemplate = adminFlightPaymentSettledEmail({
-            bookingId,
-            customerName: profile.full_name,
-            customerEmail: profile.email,
-            bookingReference: bookingRecord?.booking_reference ?? null,
-            flightDate: flightDateFormatted,
-            aircraft: aircraftLabel,
-            amountPaid: amountFormatted,
-            paymentMethod: "bank_transfer",
-            invoiceNumber,
-            note: "Bank transfer payment proof approved by admin.",
-            pdfUrl: pdfResult?.pdfUrl ?? null,
-          });
-
-          await sendEmail({
-            to: ADMIN_EMAIL,
-            subject: adminTemplate.subject,
-            html: adminTemplate.html,
-            eventType: "admin_bank_transfer_approved",
-            entityType: "checkout",
-            entityId: bookingId,
-            metadata: { outcome: outcome ?? null },
-            attachments: pdfResult ? [pdfResult.attachment] : undefined,
-          }).catch((err) => console.error("[adminApproveBankTransfer] admin email failed:", err));
-        }
-      }
-    }
-  } catch (notifErr: any) {
-    console.warn("Failed to send approval notification (non-fatal):", notifErr?.message);
-  }
-
-  revalidatePath("/admin");
-  revalidatePath("/admin/bookings");
-  revalidatePath("/admin/bookings/flights");
-  revalidatePath(`/admin/bookings/requests/${bookingId}`);
-  revalidatePath("/dashboard");
-  revalidatePath("/dashboard/bookings");
-  revalidatePath(`/dashboard/bookings/${bookingId}`);
-  revalidatePath("/dashboard/purchases");
-
-  const approvedSub = await supabase
-    .from("checkout_bank_transfer_submissions")
-    .select("customer_id")
-    .eq("id", submissionId)
-    .single();
-  if (approvedSub.data?.customer_id) {
-    void emitPaymentUpdated({ userId: approvedSub.data.customer_id, bookingId });
-    void emitBookingChanged({ bookingId, userId: approvedSub.data.customer_id });
-    void emitClearanceUpdated(approvedSub.data.customer_id);
-  }
-  void emitOpsChanged();
+  // Same approval the Xero auto-approve uses (lib/payments/bank-transfer-approval.ts).
+  // The session client keeps the RPC's admin check (auth.uid()).
+  await approveCheckoutBankTransferCore(supabase, submissionId, bookingId, user.id);
+  await markXeroLinkManuallyApproved("checkout", { submissionId, table: "checkout_bank_transfer_submissions" });
 
   return { success: true };
 }
@@ -1457,6 +1294,11 @@ export async function submitStandardBankTransferProof(
     }).catch((error) => console.error("[submitStandardBankTransferProof] admin email failed:", error));
   }
 
+  // Xero: create the matching invoice (never blocks or fails the upload).
+  if (submissionId) {
+    await registerXeroInvoiceForSubmission({ table: "booking_bank_transfer_submissions", submissionId });
+  }
+
   revalidatePath(`/dashboard/bookings/${bookingId}`);
   revalidatePath(`/admin/bookings/requests/${bookingId}`);
   revalidatePath("/admin/bookings/payments");
@@ -1554,6 +1396,9 @@ export async function adminRejectBankTransfer(submissionId: string, bookingId: s
       }).catch((error) => console.error("[adminRejectBankTransfer] email failed:", error));
     }
   }
+
+  // Rejected: void the Xero invoice (or alert if Xero already shows a payment).
+  await notifyXeroPayableChanged({ table: "checkout_bank_transfer_submissions", submissionId });
 
   revalidatePath("/admin");
   revalidatePath("/admin/bookings");
@@ -2068,6 +1913,9 @@ export async function cancelPendingBlockTimePurchase(purchaseId: string) {
     .eq("id", purchaseId)
     .eq("user_id", user.id)
     .eq("status", "pending");
+
+  // An earlier (rejected) receipt may have a Xero invoice: void it.
+  await notifyXeroPayableChanged({ sourceType: "bt_purchase", sourceId: purchaseId });
 
   revalidatePath("/dashboard/purchases");
   revalidatePath("/dashboard");

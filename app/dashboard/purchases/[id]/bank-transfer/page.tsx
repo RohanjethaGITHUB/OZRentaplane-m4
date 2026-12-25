@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { createClient, getCachedUser } from '@/lib/supabase/server'
 import PortalPageHero from '@/components/PortalPageHero'
 import { PAYMENT_CONFIG } from '@/lib/payments/config'
-import { blockTimeTransferReference } from '@/lib/payments/block-time-bank-transfer'
+import { blockTimePurchaseReference } from '@/lib/payments/block-time-bank-transfer'
 import { formatBonusHours, getLivePromotion, getPackagePromo } from '@/lib/promotions'
 import { formatDateFromISO } from '@/lib/formatDateTime'
 import { cancelPendingBlockTimePurchase } from '@/app/actions/payment'
@@ -38,8 +38,7 @@ export default async function BlockTimeBankTransferPage({ params }: { params: Pr
   const { data: purchase } = await supabase
     .from('pilot_block_time_purchases')
     .select(`
-      id, user_id, package_id, status, hours_purchased, bonus_hours, rate_per_hour, amount_paid,
-      purchased_at, activated_at, expires_at,
+      *,
       package:block_time_packages ( name, validity_days )
     `)
     .eq('id', id)
@@ -63,7 +62,7 @@ export default async function BlockTimeBankTransferPage({ params }: { params: Pr
   const firstReceipt = submissions[submissions.length - 1] ?? null
   const { data: nameRow } = await supabase.from('profiles').select('full_name').eq('id', user.id).single()
   // Same reference the receipt was saved with; otherwise built from the name.
-  const reference = firstReceipt?.reference || blockTimeTransferReference(nameRow?.full_name, purchase.id, purchase.purchased_at)
+  const reference = firstReceipt?.reference || blockTimePurchaseReference(purchase, nameRow?.full_name)
 
   // Promo terms: locked on the first receipt; before that, show what is live now.
   const livePromo = firstReceipt ? null : getPackagePromo(await getLivePromotion(supabase), purchase.package_id)

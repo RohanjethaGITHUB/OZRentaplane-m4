@@ -27,6 +27,17 @@ export default async function AdminSettingsPage() {
 
       <div className="max-w-[1400px] mx-auto px-6 md:px-10 py-10 space-y-12 pb-24">
 
+      <Link
+        href="/admin/settings/xero"
+        className="flex items-center justify-between gap-4 bg-white rounded-xl border border-slate-200 shadow-sm p-6 hover:border-[#13B5EA] transition-colors"
+      >
+        <div>
+          <p className="text-base font-semibold text-[#0C2340]">Xero: bank transfer auto-approval</p>
+          <p className="text-sm text-[#3d5a80]">Connect Xero, switch auto-approval on or off, and see payments that need review.</p>
+        </div>
+        <span className="material-symbols-outlined text-[#13B5EA]">arrow_forward</span>
+      </Link>
+
       <section className="space-y-6">
         <h3 className="text-xl font-semibold text-[#0C2340] tracking-tight">1. Aircraft Settings</h3>
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-8 space-y-6">

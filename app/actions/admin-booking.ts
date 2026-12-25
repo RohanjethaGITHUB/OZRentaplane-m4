@@ -36,6 +36,8 @@ import { generateInvoicePdf } from '@/lib/invoices/pdf'
 import { storeInvoicePdf } from '@/lib/invoices/pdf-storage'
 import { generateStandardBookingInvoicePdf } from '@/lib/invoices/standard-booking-pdf'
 import { generateCheckoutBookingInvoicePdf } from '@/lib/invoices/checkout-booking-pdf'
+import { confirmStandardBankTransferCore } from '@/lib/payments/bank-transfer-approval'
+import { markXeroLinkManuallyApproved, notifyXeroPayableChanged } from '@/lib/xero/hooks'
 import {
   type AircraftReadings,
   type TotalOnlyReadings,
@@ -638,6 +640,9 @@ export async function approvePostFlightReview(
 
     if (invUpdateErr) {
       console.error('[approvePostFlightReview] Failed to update booking invoice to paid:', invUpdateErr)
+    } else {
+      // Record it on the matching Xero invoice, if there is one (never throws).
+      await notifyXeroPayableChanged({ sourceType: 'booking', sourceId: bookingInvoice.id })
     }
 
     // Ensure customer_payment_ledger has a completed payment entry
@@ -3618,83 +3623,6 @@ function isMissingReviewedByColumnError(error: { message?: string; code?: string
   return text.includes('reviewed_by') && text.includes('does not exist')
 }
 
-/** Fallback when DB is missing booking_bank_transfer_submissions.reviewed_by (migration 112). */
-async function approveStandardBankTransferWithoutReviewedBy(
-  adminId: string,
-  submissionId: string,
-  bookingId: string,
-): Promise<void> {
-  const admin = createAdminClient()
-  const now = new Date().toISOString()
-
-  const { data: sub, error: subErr } = await admin
-    .from('booking_bank_transfer_submissions')
-    .select('id, invoice_id, booking_id, customer_id, status, submitted_at, created_at')
-    .eq('id', submissionId)
-    .single()
-
-  if (subErr || !sub) throw new Error(subErr?.message || 'Submission not found.')
-  if (sub.booking_id !== bookingId) throw new Error('Submission does not belong to this booking.')
-  if (sub.status !== 'pending_review') throw new Error(`Submission is not pending review: ${sub.status}`)
-
-  const { data: invoice, error: invErr } = await admin
-    .from('booking_invoices')
-    .select('id, status, subtotal_cents, advance_applied_cents')
-    .eq('id', sub.invoice_id)
-    .single()
-
-  if (invErr || !invoice) throw new Error(invErr?.message || 'Invoice not found.')
-  if (!['payment_required', 'bank_transfer_pending_review'].includes(invoice.status)) {
-    throw new Error(`Invoice is not awaiting payment review: ${invoice.status}`)
-  }
-
-  const amountCents = (invoice.subtotal_cents ?? 0) - (invoice.advance_applied_cents ?? 0)
-
-  const { error: subUpdateErr } = await admin
-    .from('booking_bank_transfer_submissions')
-    .update({ status: 'approved', reviewed_at: now, updated_at: now })
-    .eq('id', submissionId)
-    .eq('status', 'pending_review')
-  if (subUpdateErr) throw new Error(subUpdateErr.message)
-
-  const { error: invUpdateErr } = await admin
-    .from('booking_invoices')
-    .update({
-      status: 'paid',
-      payment_method: 'bank_transfer',
-      total_paid_cents: amountCents,
-      paid_at: now,
-      updated_at: now,
-    })
-    .eq('id', sub.invoice_id)
-  if (invUpdateErr) throw new Error(invUpdateErr.message)
-
-  const { error: ledgerErr } = await admin.from('customer_payment_ledger').insert({
-    customer_id: sub.customer_id,
-    booking_id: sub.booking_id,
-    invoice_id: sub.invoice_id,
-    invoice_source_type: 'booking',
-    amount_cents: amountCents,
-    entry_type: 'bank_transfer',
-    payment_method: 'bank_transfer',
-    note: 'Bank transfer approved by admin',
-    created_by: adminId,
-  })
-  if (ledgerErr) throw new Error(ledgerErr.message)
-
-  const { error: bookingErr } = await admin
-    .from('bookings')
-    .update({ status: 'completed', updated_at: now })
-    .eq('id', sub.booking_id)
-  if (bookingErr) throw new Error(bookingErr.message)
-
-  await admin
-    .from('schedule_blocks')
-    .update({ status: 'cancelled', updated_at: now })
-    .eq('related_booking_id', sub.booking_id)
-    .eq('status', 'active')
-}
-
 async function rejectStandardBankTransferWithoutReviewedBy(
   submissionId: string,
   bookingId: string,
@@ -3754,311 +3682,10 @@ async function rejectStandardBankTransferWithoutReviewedBy(
 // ─── Confirm standard bank transfer ───────────────────────────────────────────
 export async function adminConfirmStandardBankTransfer(submissionId: string, bookingId: string): Promise<void> {
   const { supabase, adminId } = await requireAdmin()
-
-  const { data: subData } = await supabase
-    .from('booking_bank_transfer_submissions')
-    .select('id, invoice_id, customer_id, booking_id')
-    .eq('id', submissionId)
-    .single()
-
-  const { data: blockTimeInvoice } = subData?.invoice_id
-    ? await supabase
-        .from('invoices')
-        .select('id, total, status, invoice_number, is_block_time_overage')
-        .eq('id', subData.invoice_id)
-        .maybeSingle()
-    : { data: null }
-
-  if (blockTimeInvoice) {
-    const now = new Date().toISOString()
-    const { error: subErr } = await supabase
-      .from('booking_bank_transfer_submissions')
-      .update({
-        status: 'approved',
-        reviewed_by: adminId,
-        reviewed_at: now,
-        updated_at: now,
-      })
-      .eq('id', submissionId)
-
-    if (subErr) {
-      // Fallback if reviewed_by column missing
-      await supabase
-        .from('booking_bank_transfer_submissions')
-        .update({
-          status: 'approved',
-          reviewed_at: now,
-          updated_at: now,
-        })
-        .eq('id', submissionId)
-    }
-
-    // Settle ALL pending block-time invoices (both overage and landing fee) for this booking
-    const { data: btInvoicesToPay } = await supabase
-      .from('invoices')
-      .select('id, total, is_block_time_overage')
-      .eq('booking_id', bookingId)
-      .eq('billing_mode', 'block_time')
-      .in('status', ['awaiting', 'bank_transfer_pending_review'])
-
-    const invoicesToSettle = btInvoicesToPay && btInvoicesToPay.length > 0 ? btInvoicesToPay : [blockTimeInvoice]
-
-    for (const inv of invoicesToSettle) {
-      await supabase
-        .from('invoices')
-        .update({
-          status: 'paid',
-          payment_method: 'bank_transfer',
-          paid_at: now,
-        })
-        .eq('id', inv.id)
-
-      const amountCents = Math.round(Number(inv.total) * 100)
-      await supabase
-        .from('customer_payment_ledger')
-        .insert({
-          customer_id: subData!.customer_id,
-          booking_id: bookingId,
-          invoice_id: inv.id,
-          invoice_source_type: 'block_time',
-          amount_cents: amountCents,
-          entry_type: 'bank_transfer',
-          payment_method: 'bank_transfer',
-          note: `Bank transfer approved by admin (${inv.is_block_time_overage ? 'overage' : 'landing fee'})`,
-          created_by: adminId,
-        })
-    }
-
-    const { data: remainingAwaiting } = await supabase
-      .from('invoices')
-      .select('id')
-      .eq('booking_id', bookingId)
-      .in('status', ['awaiting', 'bank_transfer_pending_review'])
-
-    if (!remainingAwaiting || remainingAwaiting.length === 0) {
-      await supabase
-        .from('bookings')
-        .update({ status: 'completed', updated_at: now })
-        .eq('id', bookingId)
-
-      await supabase
-        .from('schedule_blocks')
-        .update({ status: 'cancelled' })
-        .eq('related_booking_id', bookingId)
-        .eq('status', 'active')
-    }
-  } else {
-    const { error } = await supabase.rpc('approve_standard_bank_transfer_atomic', {
-      p_submission_id: submissionId,
-    })
-    if (error) {
-      if (isMissingReviewedByColumnError(error)) {
-        console.warn(
-          '[adminConfirmStandardBankTransfer] reviewed_by column missing — using fallback. Apply fix-reviewed-by-column.sql / migration 112.',
-          { message: error.message, code: error.code },
-        )
-        try {
-          await approveStandardBankTransferWithoutReviewedBy(adminId, submissionId, bookingId)
-        } catch (fallbackError: any) {
-          console.error('[adminConfirmStandardBankTransfer] fallback failed:', fallbackError)
-          throw new Error(fallbackError?.message || 'Failed to confirm payment.')
-        }
-      } else {
-        console.error('[adminConfirmStandardBankTransfer] RPC failed:', error)
-        throw new Error(error.message || 'Failed to confirm payment.')
-      }
-    }
-  }
-
-  let pdfResult: any = null
-  if (!blockTimeInvoice && subData?.invoice_id) {
-    try {
-      pdfResult = await generateStandardBookingInvoicePdf({ supabase, invoiceId: subData.invoice_id })
-    } catch (pdfErr) {
-      console.error('[adminConfirmStandardBankTransfer] standard invoice PDF generation failed:', pdfErr)
-    }
-  } else if (blockTimeInvoice) {
-    try {
-      const { data: invRow } = await supabase
-        .from('invoices')
-        .select('id, invoice_number, user_id, booking_id, total, subtotal, gst_amount, paid_at, created_at, billing_mode, is_block_time_overage')
-        .eq('id', blockTimeInvoice.id)
-        .single()
-      const { data: lineItems } = await supabase
-        .from('invoice_line_items')
-        .select('description, quantity, unit_price, amount')
-        .eq('invoice_id', blockTimeInvoice.id)
-        .order('display_order', { ascending: true })
-      const { data: bRow } = await supabase
-        .from('bookings')
-        .select('booking_reference, scheduled_start, aircraft(registration, aircraft_type)')
-        .eq('id', bookingId)
-        .maybeSingle()
-      const { data: pilotProf } = await supabase
-        .from('profiles')
-        .select('full_name, email, phone_country_code, phone_number')
-        .eq('id', subData!.customer_id)
-        .maybeSingle()
-
-      if (invRow) {
-        const { generateInvoicePdf } = await import('@/lib/invoices/pdf')
-        const { storeInvoicePdf } = await import('@/lib/invoices/pdf-storage')
-        const aircraftData = Array.isArray(bRow?.aircraft) ? bRow.aircraft[0] : bRow?.aircraft
-        const pdfBuffer = await generateInvoicePdf({
-          invoiceNumber: invRow.invoice_number,
-          documentKind: 'tax_invoice',
-          statusLabel: 'PAID',
-          createdAt: invRow.created_at,
-          dueAt: invRow.paid_at || new Date().toISOString(),
-          paidAt: invRow.paid_at || new Date().toISOString(),
-          paymentMethodLabel: 'Direct Deposit (Bank Transfer)',
-          billingModeLabel: 'Block Time',
-          bookingRefLabel: bRow?.booking_reference,
-          flightDate: bRow?.scheduled_start ?? null,
-          billToName: pilotProf?.full_name || 'Pilot',
-          billToEmail: pilotProf?.email || '—',
-          billToPhone: pilotProf?.phone_number || null,
-          lineItems: (lineItems ?? []).map(li => ({
-            description: li.description,
-            quantity: Number(li.quantity),
-            unitPrice: Number(li.unit_price),
-            amount: Number(li.amount),
-          })),
-          subtotal: Number(invRow.subtotal),
-          gstAmount: Number(invRow.gst_amount),
-          total: Number(invRow.total),
-          amountPaid: Number(invRow.total),
-          footerNote: 'All prices include GST. Payment confirmed. Flight hours deducted from block time package.',
-          flightMetrics: {
-            aircraftRegistration: aircraftData?.registration || 'VH-KZG',
-            aircraftModel: aircraftData?.aircraft_type || 'Cessna 172N',
-          },
-        })
-        pdfResult = await storeInvoicePdf({
-          supabase,
-          table: 'invoices',
-          rowId: invRow.id,
-          userId: invRow.user_id,
-          invoiceNumber: invRow.invoice_number,
-          pdfBuffer,
-        })
-      }
-    } catch (pdfErr) {
-      console.error('[adminConfirmStandardBankTransfer] block time PDF regeneration failed:', pdfErr)
-    }
-  }
-
-  const { data: sub } = await supabase
-    .from('booking_bank_transfer_submissions')
-    .select('customer_id')
-    .eq('id', submissionId)
-    .single()
-
-  if (sub) {
-    await supabase.from('verification_events').insert({
-      user_id:      sub.customer_id,
-      actor_role:   'admin',
-      event_type:   'approved',
-      title:        'Bank transfer confirmed — booking complete',
-      body:         'Your bank transfer payment has been confirmed. Your booking is now complete.',
-      is_read:      false,
-      email_status: 'pending',
-    })
-
-    const [{ data: profileForPaymentEmail }, { data: bookingRecord }, { data: stdInvoiceRecord }] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('email, full_name')
-        .eq('id', sub.customer_id)
-        .single(),
-      supabase
-        .from('bookings')
-        .select('booking_reference, scheduled_start, aircraft_id, aircraft:aircraft_id(registration, aircraft_type)')
-        .eq('id', bookingId)
-        .maybeSingle(),
-      subData?.invoice_id && !blockTimeInvoice
-        ? supabase
-            .from('booking_invoices')
-            .select('invoice_number, subtotal_cents, total_paid_cents, pdf_url')
-            .eq('id', subData.invoice_id)
-            .maybeSingle()
-        : Promise.resolve({ data: null }),
-    ])
-
-    if (profileForPaymentEmail?.email) {
-      const aircraftData = Array.isArray(bookingRecord?.aircraft)
-        ? bookingRecord.aircraft[0]
-        : bookingRecord?.aircraft
-      const rawType = aircraftData?.aircraft_type || (aircraftData as any)?.model || 'Cessna 172N'
-      const cleanType = rawType.replace(/^Cessna 172$/, 'Cessna 172N')
-      const aircraftLabel = aircraftData?.registration
-        ? `${cleanType} (${aircraftData.registration})`
-        : 'Cessna 172N (VH-KZG)'
-
-      const flightDateFormatted = bookingRecord?.scheduled_start
-        ? new Date(bookingRecord.scheduled_start).toLocaleDateString('en-AU', {
-            timeZone: 'Australia/Sydney',
-            dateStyle: 'full',
-          })
-        : null
-
-      const amountFormatted = blockTimeInvoice
-        ? `$${Number(blockTimeInvoice.total).toFixed(2)} AUD`
-        : stdInvoiceRecord?.total_paid_cents
-        ? `$${(stdInvoiceRecord.total_paid_cents / 100).toFixed(2)} AUD`
-        : stdInvoiceRecord?.subtotal_cents
-        ? `$${(stdInvoiceRecord.subtotal_cents / 100).toFixed(2)} AUD`
-        : 'Confirmed'
-
-      const invoiceNum = blockTimeInvoice?.invoice_number ?? stdInvoiceRecord?.invoice_number ?? null
-      const pdfUrl = pdfResult?.pdfUrl ?? stdInvoiceRecord?.pdf_url ?? null
-
-      const template = flightPaymentSettledEmail({
-        bookingId,
-        bookingReference: bookingRecord?.booking_reference ?? null,
-        flightDate: flightDateFormatted,
-        aircraft: aircraftLabel,
-        amountPaid: amountFormatted,
-        paymentMethod: 'bank_transfer',
-        invoiceNumber: invoiceNum,
-        pdfUrl: pdfUrl,
-        message: 'Your bank transfer payment has been confirmed by our operations team. Your flight booking is now complete.',
-      })
-
-      // The billing write is the source of truth; email delivery can continue
-      // in the background so the admin does not sit on the spinner waiting for
-      // an external API round-trip.
-      void sendEmail({
-        to: profileForPaymentEmail.email,
-        subject: template.subject,
-        html: template.html,
-        eventType: 'post_flight_payment_received',
-        entityType: 'booking',
-        entityId: bookingId,
-        attachments: pdfResult ? [pdfResult.attachment] : undefined,
-      }).catch((emailError) => console.error('[adminConfirmStandardBankTransfer] email failed:', emailError))
-    }
-  }
-
-  await supabase.from('booking_status_history').insert({
-    booking_id:         bookingId,
-    old_status:         'payment_pending',
-    new_status:         'completed',
-    changed_by_user_id: adminId,
-    note:               'Admin confirmed bank transfer payment. Booking completed.',
-  })
-
-  revalidatePath('/admin')
-  revalidatePath(`/admin/bookings/requests/${bookingId}`)
-  revalidatePath(`/dashboard/bookings/${bookingId}`)
-  revalidatePath('/dashboard/bookings')
-  revalidatePath('/admin/bookings/payments')
-
-  if (sub) {
-    void emitPaymentUpdated({ userId: sub.customer_id, bookingId })
-    void emitBookingChanged({ bookingId, userId: sub.customer_id })
-  }
-  void emitOpsChanged()
+  // Same approval the Xero auto-approve uses (lib/payments/bank-transfer-approval.ts).
+  // The session client keeps the RPC's admin check (auth.uid()).
+  await confirmStandardBankTransferCore(supabase, submissionId, bookingId, adminId)
+  await markXeroLinkManuallyApproved('booking', { submissionId, table: 'booking_bank_transfer_submissions' })
 }
 
 // ─── Reject standard bank transfer ────────────────────────────────────────────
@@ -4108,6 +3735,26 @@ export async function adminRejectStandardBankTransfer(
           updated_at: now,
         })
         .eq('id', submissionId)
+    }
+
+    // Put the block-time flight invoices back to "awaiting" (as the standard
+    // reject does for booking_invoices), so the customer sees the upload form
+    // again instead of "awaiting admin review". Only if no other receipt for
+    // this booking is still waiting.
+    const { data: stillPending } = await createAdminClient()
+      .from('booking_bank_transfer_submissions')
+      .select('id')
+      .eq('booking_id', bookingId)
+      .eq('status', 'pending_review')
+      .limit(1)
+      .maybeSingle()
+    if (!stillPending) {
+      await createAdminClient()
+        .from('invoices')
+        .update({ status: 'awaiting' })
+        .eq('booking_id', bookingId)
+        .eq('billing_mode', 'block_time')
+        .eq('status', 'bank_transfer_pending_review')
     }
   } else {
     const { error } = await supabase.rpc('reject_standard_bank_transfer_atomic', {
@@ -4206,6 +3853,9 @@ export async function adminRejectStandardBankTransfer(
       }).catch((error) => console.error('[adminRejectStandardBankTransfer] email failed:', error))
     }
   }
+
+  // Rejected: void the Xero invoice (or alert if Xero already shows a payment).
+  await notifyXeroPayableChanged({ table: 'booking_bank_transfer_submissions', submissionId })
 
   revalidatePath('/admin')
   revalidatePath(`/admin/bookings/requests/${bookingId}`)

@@ -20,6 +20,7 @@ import {
 } from './AdminFlightReadingsDisclosure'
 import AdminSubmitFlightRecordPanel from './AdminSubmitFlightRecordPanel'
 import AdminStandardBankTransferPanel from './AdminStandardBankTransferPanel'
+import XeroPaymentNote from '@/app/admin/XeroPaymentNote'
 import AdminCancellationReviewCard from './AdminCancellationReviewCard'
 import AdminRescheduleReviewProvider, {
   AdminRescheduleStickyBar,
@@ -2088,11 +2089,14 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
 
           {/* ── Standard booking manual payment panel ────────────────────────── */}
           {isStandardPaymentPending && standardPendingReviewSubmissions.length > 0 ? (
-            <AdminStandardBankTransferPanel
-              bookingId={booking.id}
-              submissions={standardPendingReviewSubmissions}
-              flightDetails={flightDetailsData}
-            />
+            <div>
+              <XeroPaymentNote bookingId={booking.id} />
+              <AdminStandardBankTransferPanel
+                bookingId={booking.id}
+                submissions={standardPendingReviewSubmissions}
+                flightDetails={flightDetailsData}
+              />
+            </div>
           ) : isStandardPaymentPending ? (
             <ManualPaymentDisclosure label="Need to record a direct payment settlement?">
               <AdminBankTransferPanel

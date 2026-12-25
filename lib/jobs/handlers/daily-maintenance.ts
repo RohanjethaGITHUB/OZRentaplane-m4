@@ -24,6 +24,7 @@ import { runUpcomingFlightRemindersSweep } from '@/lib/jobs/handlers/upcoming-fl
 import { runPostFlightActionRemindersSweep } from '@/lib/jobs/handlers/post-flight-reminders'
 import { runAdminWeeklyDigestSweep } from '@/lib/jobs/handlers/admin-weekly-digest'
 import { emailOutboxJob } from '@/lib/jobs/handlers/email-outbox'
+import { runXeroSync } from '@/lib/xero/sync'
 import { emitBookingChanged, emitOpsChanged } from '@/lib/realtime/emit'
 import { getAppUrl } from '@/lib/email/app-url'
 
@@ -84,6 +85,7 @@ export const dailyMaintenanceJob: JobDefinition = {
       blockTimeMaintenance: blockTimeStats,
       weeklyOperationsDigest: weeklyDigestStats,
       emailOutboxDrain: null as any,
+      xeroSync: null as any,
     }
 
     // Drain all pending emails from the outbox queue
@@ -93,6 +95,18 @@ export const dailyMaintenanceJob: JobDefinition = {
     } catch (err: any) {
       console.error('[job:daily-maintenance] Outbox drain failed:', err)
       stats.emailOutboxDrain = { ok: false, error: err?.message || String(err) }
+    }
+
+    // Xero safety net — runs LAST with a short time budget, so it can never
+    // hold up the reminders or the email drain above, even on the Hobby
+    // plan's function time limit. It is a no-op unless Xero is connected and
+    // switched on; the webhook does the real-time work, and anything not
+    // finished here is simply picked up by the next run or "Check Xero now".
+    try {
+      stats.xeroSync = { ok: true, stats: await runXeroSync(admin, { budgetMs: 15_000 }) }
+    } catch (err: any) {
+      console.error('[job:daily-maintenance] Xero sync failed:', err)
+      stats.xeroSync = { ok: false, error: err?.message || String(err) }
     }
 
     console.info('[job:daily-maintenance] Daily maintenance complete:', JSON.stringify(stats))
