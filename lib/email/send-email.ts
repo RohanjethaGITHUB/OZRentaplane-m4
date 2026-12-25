@@ -94,6 +94,9 @@ export async function sendEmail(input: SendEmailInput): Promise<{ status: 'sent'
       recipientSet.add(configuredAdmin)
       recipientSet.add(devAdminEmail)
       recipientSet.add(rohanAdminEmail)
+      // Also keep an extra address the caller chose (e.g. the Xero "Alert
+      // email" setting); for the usual admin addresses this is a no-op.
+      if (rawTo.includes('@') && !Array.from(recipientSet).some((r) => r.toLowerCase() === rawTo.toLowerCase())) recipientSet.add(rawTo)
       recipients = Array.from(recipientSet)
     }
     

@@ -1,7 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
-import { blockTimeTransferReference } from '@/lib/payments/block-time-bank-transfer'
+import { blockTimePurchaseReference } from '@/lib/payments/block-time-bank-transfer'
 import { campaignTitle, formatBonusHours, type PromotionRow } from '@/lib/promotions'
 import BlockTimeBankTransferReviewPanel from './BlockTimeBankTransferReviewPanel'
 
@@ -66,8 +66,7 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
   const { data: purchase } = await supabase
     .from('pilot_block_time_purchases')
     .select(`
-      id, user_id, status, payment_method, hours_purchased, hours_remaining, bonus_hours, rate_per_hour,
-      amount_paid, purchased_at, activated_at, expires_at,
+      *,
       package:block_time_packages ( name, validity_days )
     `)
     .eq('id', id)
@@ -122,7 +121,7 @@ export default async function AdminBlockTimePurchaseDetailPage({ params }: { par
   // Show the reference the customer actually used if a receipt exists.
   const reference = isTopupReview
     ? focusSubmission?.reference || '—'
-    : firstReceipt?.reference || blockTimeTransferReference(customer?.full_name, purchase.id, purchase.purchased_at)
+    : firstReceipt?.reference || blockTimePurchaseReference(purchase, customer?.full_name)
   const hasPendingReview = submissions.some((s) => s.status === 'pending_review')
   const customerName = customer?.full_name || customer?.email || 'Customer'
   const pst = (hasPendingReview && (purchase.status === 'pending' || isTopupReview)

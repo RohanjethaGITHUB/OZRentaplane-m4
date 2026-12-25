@@ -53,7 +53,19 @@ export async function middleware(request: NextRequest) {
   // forward immediately to /auth/callback so the session exchange occurs reliably.
   const hasAuthCode = request.nextUrl.searchParams.has('code')
   const hasAuthError = request.nextUrl.searchParams.has('error') || request.nextUrl.searchParams.has('error_description')
-  if ((hasAuthCode || hasAuthError) && pathname !== '/auth/callback') {
+  // The Xero connection has its own OAuth callback (?code=) and its settings page
+  // shows connection errors (?error=); neither is a Supabase login.
+  const isXeroOAuthPath =
+    pathname.startsWith('/api/xero/') || pathname === '/admin/settings/xero'
+  // /auth/callback sends failures to /login?error=…, and the login page shows that
+  // message; forwarding it back to /auth/callback would loop forever.
+  const isLoginErrorDisplay = pathname === '/login' && !hasAuthCode
+  if (
+    (hasAuthCode || hasAuthError) &&
+    pathname !== '/auth/callback' &&
+    !isXeroOAuthPath &&
+    !isLoginErrorDisplay
+  ) {
     const callbackUrl = new URL('/auth/callback', request.url)
     request.nextUrl.searchParams.forEach((value, key) => {
       callbackUrl.searchParams.set(key, value)

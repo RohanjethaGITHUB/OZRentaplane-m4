@@ -680,7 +680,7 @@ export default function AdminSubmitFlightRecordPanel({
                   )}
                   {landingSubtotalCents > 0 && (
                     <div className="flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
-                      <span className="text-xs sm:text-sm text-[var(--admin-text-muted)]">{activeBlockTime && discountWaived ? 'Landing charges (waived)' : 'Landing charges (invoiced separately)'}</span>
+                      <span className="text-xs sm:text-sm text-[var(--admin-text-muted)]">{!activeBlockTime ? 'Landing charges' : discountWaived ? 'Landing charges (waived)' : 'Landing charges (invoiced separately)'}</span>
                       <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
                       <span className="text-xs sm:text-sm font-mono tabular-nums text-[var(--admin-text)] font-semibold sm:font-normal">
                         <span className={activeBlockTime && discountWaived ? 'line-through opacity-60' : ''}>${(landingSubtotalCents / 100).toFixed(2)}</span>
@@ -696,15 +696,13 @@ export default function AdminSubmitFlightRecordPanel({
                       </span>
                     </div>
                   )}
-                  {(discountCents > 0 || activeBlockTime) && (
-                    <div className="border-t border-[var(--admin-border)] pt-3 flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
-                      <span className="text-xs sm:text-sm font-semibold text-[var(--admin-text)]">Customer pays</span>
-                      <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
-                      <span className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#152d5a]">
-                        ${((payableAfterDiscountCents - (activeBlockTime && discountWaived ? landingSubtotalCents : 0)) / 100).toFixed(2)}
-                      </span>
-                    </div>
-                  )}
+                  <div className="border-t border-[var(--admin-border)] pt-3 flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-1">
+                    <span className="text-xs sm:text-sm font-semibold text-[var(--admin-text)]">{activeBlockTime ? 'Customer pays' : discountWaived ? 'Total (waived)' : 'Total'}</span>
+                    <span className="hidden sm:inline flex-1 mx-2 border-b border-dotted border-[var(--admin-border)] translate-y-[-2px]" />
+                    <span className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#152d5a]">
+                      ${((!activeBlockTime && discountWaived ? 0 : payableAfterDiscountCents - (discountWaived ? landingSubtotalCents : 0)) / 100).toFixed(2)}
+                    </span>
+                  </div>
                 </div>
               </div>
             )}

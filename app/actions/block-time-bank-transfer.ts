@@ -10,8 +10,10 @@ import { canPurchaseBlockTime, getLivePromotion, getPackagePromo } from '@/lib/p
 import {
   approveBlockTimeBankTransfer,
   approveBlockTimeTopupBankTransfer,
-  blockTimeTopupTransferReference,
+  blockTimePurchaseReference,
+  blockTimeTopupReferenceFor,
   blockTimeTransferReference,
+  newBlockTimePurchaseReference,
 } from '@/lib/payments/block-time-bank-transfer'
 import { validateBlockTimeTopupHours } from '@/lib/payments/block-time-topup'
 import { PAYMENT_CONFIG } from '@/lib/payments/config'
@@ -22,6 +24,7 @@ import {
   blockTimeBankTransferResubmitEmail,
 } from '@/lib/email/templates/block-time-bank-transfer'
 import { emitBlockTimeUpdated, emitOpsChanged, emitPaymentUpdated } from '@/lib/realtime/emit'
+import { markXeroLinkManuallyApproved, notifyXeroPayableChanged, registerXeroInvoiceForSubmission } from '@/lib/xero/hooks'
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'devjamaviation@gmail.com'
 const VALID_RECEIPT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
@@ -152,26 +155,46 @@ export async function createBlockTimeBankTransferPurchase(packageId: string) {
   if (!reuseId) {
     // Service role: customers have no write access to this table (migration 125).
     // Every value below comes from the server-side package row, never the client.
-    const { data: purchase, error: purchaseErr } = await createAdminClient()
-      .from('pilot_block_time_purchases')
-      .insert({
-        user_id: user.id,
-        package_id: pkg.id,
-        hours_purchased: pkg.hours,
-        hours_remaining: pkg.hours,
-        rate_per_hour: pkg.rate_per_hour,
-        amount_paid: pkg.total_price,
-        status: 'pending',
-        payment_method: 'bank_transfer',
-        purchased_at: new Date().toISOString(),
-        // Placeholder: replaced with now + validity when the admin approves.
-        expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-      })
-      .select('id')
-      .single()
+    const admin = createAdminClient()
+    const { data: nameRow } = await admin.from('profiles').select('full_name').eq('id', user.id).single()
+    const baseRow = {
+      user_id: user.id,
+      package_id: pkg.id,
+      hours_purchased: pkg.hours,
+      hours_remaining: pkg.hours,
+      rate_per_hour: pkg.rate_per_hour,
+      amount_paid: pkg.total_price,
+      status: 'pending',
+      payment_method: 'bank_transfer',
+      purchased_at: new Date().toISOString(),
+      // Placeholder: replaced with now + validity when the admin approves.
+      expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+    }
 
-    if (purchaseErr || !purchase) throw new Error(purchaseErr?.message ?? 'Failed to reserve the purchase.')
-    reuseId = purchase.id
+    // A unique payment reference, stored on the purchase. The unique index
+    // (migration 134) rejects a duplicate even under a race: then try again.
+    let created: { id: string } | null = null
+    let lastError: string | null = null
+    for (let attempt = 0; attempt < 5 && !created; attempt++) {
+      const payment_reference = await newBlockTimePurchaseReference(admin, nameRow?.full_name)
+      const { data, error } = await admin
+        .from('pilot_block_time_purchases')
+        .insert({ ...baseRow, payment_reference })
+        .select('id')
+        .single()
+      if (data) created = data
+      else if (error?.code === '23505') continue
+      else if (error?.code === '42703' || error?.code === 'PGRST204') {
+        // Migration 134 not run yet: reserve without it (older reference format).
+        const { data: legacy, error: legacyErr } = await admin.from('pilot_block_time_purchases').insert(baseRow).select('id').single()
+        if (legacyErr || !legacy) throw new Error(legacyErr?.message ?? 'Failed to reserve the purchase.')
+        created = legacy
+      } else lastError = error?.message ?? 'Failed to reserve the purchase.'
+      if (lastError) break
+    }
+
+    if (!created) throw new Error(lastError ?? 'Failed to reserve the purchase.')
+    reuseId = created.id
   }
 
   revalidatePath('/dashboard/purchases')
@@ -193,7 +216,7 @@ export async function submitBlockTimeBankTransferProof(purchaseId: string, formD
   const { data: purchase } = await supabase
     .from('pilot_block_time_purchases')
     .select(`
-      id, user_id, package_id, status, hours_purchased, amount_paid, purchased_at,
+      *,
       package:block_time_packages ( name )
     `)
     .eq('id', purchaseId)
@@ -245,15 +268,19 @@ export async function submitBlockTimeBankTransferProof(purchaseId: string, formD
   }
 
   const { data: nameRow } = await admin.from('profiles').select('full_name').eq('id', user.id).single()
-  const reference = blockTimeTransferReference(nameRow?.full_name, purchaseId, purchase.purchased_at)
-  const { error: insertError } = await admin.from('block_time_bank_transfer_submissions').insert({
-    purchase_id: purchaseId,
-    customer_id: user.id,
-    reference,
-    receipt_storage_path: filePath,
-    status: 'pending_review',
-    ...promoFields,
-  })
+  const reference = blockTimePurchaseReference(purchase, nameRow?.full_name)
+  const { data: insertedSubmission, error: insertError } = await admin
+    .from('block_time_bank_transfer_submissions')
+    .insert({
+      purchase_id: purchaseId,
+      customer_id: user.id,
+      reference,
+      receipt_storage_path: filePath,
+      status: 'pending_review',
+      ...promoFields,
+    })
+    .select('id')
+    .single()
 
   if (insertError) {
     console.error('[submitBlockTimeBankTransferProof] insert failed', insertError)
@@ -321,6 +348,11 @@ export async function submitBlockTimeBankTransferProof(purchaseId: string, formD
     console.error('[submitBlockTimeBankTransferProof] notification failed (non-fatal):', emailErr)
   }
 
+  // Xero: create the matching invoice (never blocks or fails the upload).
+  if (insertedSubmission?.id) {
+    await registerXeroInvoiceForSubmission({ table: 'block_time_bank_transfer_submissions', submissionId: insertedSubmission.id })
+  }
+
   revalidateBlockTimePages(purchaseId)
   void emitPaymentUpdated({ userId: user.id })
   void emitBlockTimeUpdated(user.id)
@@ -342,6 +374,10 @@ export async function adminApproveBlockTimeBankTransfer(submissionId: string) {
   const result = sub?.kind === 'topup'
     ? await approveBlockTimeTopupBankTransfer(admin, submissionId, adminId)
     : await approveBlockTimeBankTransfer(admin, submissionId, adminId)
+  await markXeroLinkManuallyApproved(sub?.kind === 'topup' ? 'bt_topup' : 'bt_purchase', {
+    table: 'block_time_bank_transfer_submissions',
+    submissionId,
+  })
   revalidateBlockTimePages(result.purchaseId)
   revalidatePath(`/admin/users/${result.userId}`)
   return { success: true }
@@ -486,7 +522,7 @@ export async function getBlockTimeTopupBankTransferState(purchaseId: string) {
       bsb: PAYMENT_CONFIG.BANK_BSB,
       accountNumber: PAYMENT_CONFIG.BANK_ACCOUNT_NUMBER,
     },
-    suggestedReference: blockTimeTopupTransferReference(nameRow?.full_name),
+    suggestedReference: await blockTimeTopupReferenceFor(admin, purchaseId, nameRow?.full_name),
     latest: latest
       ? {
           status: latest.status as string,
@@ -528,9 +564,12 @@ export async function submitBlockTimeTopupBankTransfer(
     .maybeSingle()
   if (pending) throw new Error('A top-up receipt for this package is already awaiting review.')
 
-  const cleanReference =
-    (reference ?? '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 30) ||
-    blockTimeTopupTransferReference(null)
+  // The server works the reference out again (same value the customer was
+  // shown: it stays the same until this top-up's receipt is in), so it is
+  // unique and cannot be altered from the browser.
+  const { data: refName } = await admin.from('profiles').select('full_name').eq('id', user.id).single()
+  const cleanReference = await blockTimeTopupReferenceFor(admin, purchaseId, refName?.full_name)
+  void reference
 
   const ext = (file.name.split('.').pop() || 'bin').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'bin'
   const filePath = `${user.id}/block-time-topup-${purchaseId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
@@ -543,16 +582,20 @@ export async function submitBlockTimeTopupBankTransfer(
     throw new Error('Failed to upload receipt. Please try again.')
   }
 
-  const { error: insertError } = await admin.from('block_time_bank_transfer_submissions').insert({
-    purchase_id: purchaseId,
-    customer_id: user.id,
-    kind: 'topup',
-    topup_hours: hours,
-    topup_amount: amount,
-    reference: cleanReference,
-    receipt_storage_path: filePath,
-    status: 'pending_review',
-  })
+  const { data: insertedTopup, error: insertError } = await admin
+    .from('block_time_bank_transfer_submissions')
+    .insert({
+      purchase_id: purchaseId,
+      customer_id: user.id,
+      kind: 'topup',
+      topup_hours: hours,
+      topup_amount: amount,
+      reference: cleanReference,
+      receipt_storage_path: filePath,
+      status: 'pending_review',
+    })
+    .select('id')
+    .single()
 
   if (insertError) {
     console.error('[submitBlockTimeTopupBankTransfer] insert failed', insertError)
@@ -605,6 +648,11 @@ export async function submitBlockTimeTopupBankTransfer(
     }
   } catch (emailErr) {
     console.error('[submitBlockTimeTopupBankTransfer] notification failed (non-fatal):', emailErr)
+  }
+
+  // Xero: create the matching invoice (never blocks or fails the upload).
+  if (insertedTopup?.id) {
+    await registerXeroInvoiceForSubmission({ table: 'block_time_bank_transfer_submissions', submissionId: insertedTopup.id })
   }
 
   revalidateBlockTimePages(purchaseId)
@@ -690,6 +738,11 @@ async function reviewWithoutApproval(
     }
   } catch (notifyErr) {
     console.error('[block-time-bank-transfer] notification failed (non-fatal):', notifyErr)
+  }
+
+  // Rejected: void the Xero invoice (or alert if Xero already shows a payment).
+  if (nextStatus === 'rejected') {
+    await notifyXeroPayableChanged({ table: 'block_time_bank_transfer_submissions', submissionId: sub.id })
   }
 
   revalidateBlockTimePages(sub.purchase_id)

@@ -2,6 +2,7 @@
 
 import { useState, useRef, useMemo, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import ModalPortal from '@/components/ModalPortal'
 import { ONLINE_PAYMENTS_ENABLED } from '@/lib/payments/online-payments'
 import {
   submitAndPayPostFlight,
@@ -67,6 +68,8 @@ type Props = {
   } | null
   upfrontPaidCents?: number
   initialRecordStatus?: string | null
+  /** Suggested bank transfer reference (the booking reference). */
+  bookingReference?: string | null
 }
 
 type UploadedFile = { file: File; preview: string }
@@ -101,6 +104,7 @@ export default function FlightRecordForm({
   clarification,
   meterAdjustment = null,
   upfrontPaidCents = 0,
+  bookingReference = null,
 }: Props) {
   const router = useRouter()
 
@@ -150,7 +154,9 @@ export default function FlightRecordForm({
   const [bankReceiptFile, setBankReceiptFile] = useState<File | null>(null)
   const [bankReceiptPreview, setBankReceiptPreview] = useState<string | null>(null)
   const [bankReceiptError, setBankReceiptError] = useState<string | null>(null)
-  const [bankReference, setBankReference] = useState('')
+  // Pre-filled with the booking reference so the bank line can be matched to
+  // this payment; the customer changes it if they used something else.
+  const [bankReference, setBankReference] = useState(bookingReference ?? '')
   const bankReceiptInputRef = useRef<HTMLInputElement>(null)
 
   const [readings, setReadings] = useState<TotalOnlyFormValues>({
@@ -1308,6 +1314,11 @@ export default function FlightRecordForm({
                     </div>
                   </div>
                   <div className="pt-2 border-t border-[#dbe7f4]">
+                    {bookingReference && (
+                      <p className="mb-2 text-xs text-[#152d5a]">
+                        Use reference <span className="font-mono font-bold text-[#1a4fd6]">{bookingReference}</span> when you make the transfer, so your payment is matched quickly.
+                      </p>
+                    )}
                     <label className="text-[10px] font-semibold uppercase tracking-wider text-[#4b6390] block mb-1">
                       Payment Reference Used
                     </label>
@@ -1315,7 +1326,7 @@ export default function FlightRecordForm({
                       type="text"
                       value={bankReference}
                       onChange={(e) => setBankReference(e.target.value)}
-                      placeholder="e.g. Flight YSBK or your Name"
+                      placeholder={bookingReference ? `e.g. ${bookingReference}` : 'e.g. Flight YSBK or your Name'}
                       className="w-full rounded-lg border border-[#dbe7f4] bg-white px-3 py-2 text-sm text-[#152d5a] focus:border-[#1a4fd6] focus:outline-none"
                     />
                   </div>
@@ -1430,55 +1441,57 @@ export default function FlightRecordForm({
 
       {/* ─── MODAL: TOP UP PACKAGE ────────────────────────────────────────── */}
       {showTopupModal && activePackage && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-2 sm:p-4 md:p-6"
-          onClick={() => setShowTopupModal(false)}
-        >
+        <ModalPortal>
           <div
-            className="relative flex flex-col w-full max-w-xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90vh] rounded-2xl sm:rounded-3xl border border-[#152d5a]/10 bg-white shadow-[0_24px_90px_rgba(2,10,22,0.32)] overflow-hidden"
-            onClick={(event) => event.stopPropagation()}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-2 sm:p-4 md:p-6"
+            onClick={() => setShowTopupModal(false)}
           >
-            {/* Header */}
-            <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-7 sm:py-5 border-b border-[#152d5a]/10 bg-white shrink-0">
-              <div className="min-w-0 pr-1">
-                <p className="text-[10px] font-semibold tracking-[0.18em] uppercase text-[#1a4fd6] font-sans">
-                  TOP UP PACKAGE
-                </p>
-                <h2
-                  className="mt-0.5 text-[18px] sm:text-[23px] font-normal leading-tight text-[#152d5a] truncate sm:whitespace-normal"
-                  style={{ fontFamily: 'Newsreader, Georgia, serif' }}
+            <div
+              className="relative flex flex-col w-full max-w-xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90vh] rounded-2xl sm:rounded-3xl border border-[#152d5a]/10 bg-white shadow-[0_24px_90px_rgba(2,10,22,0.32)] overflow-hidden"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-7 sm:py-5 border-b border-[#152d5a]/10 bg-white shrink-0">
+                <div className="min-w-0 pr-1">
+                  <p className="text-[10px] font-semibold tracking-[0.18em] uppercase text-[#1a4fd6] font-sans">
+                    TOP UP PACKAGE
+                  </p>
+                  <h2
+                    className="mt-0.5 text-[18px] sm:text-[23px] font-normal leading-tight text-[#152d5a] truncate sm:whitespace-normal"
+                    style={{ fontFamily: 'Newsreader, Georgia, serif' }}
+                  >
+                    Add Hours to {activePackage.package_name || 'Block Time'}
+                  </h2>
+                  <p className="mt-0.5 text-[11px] sm:text-[13px] text-[#4b6390] font-sans">
+                    Locked-in rate: ${activePackage.rate_per_hour?.toFixed(0) ?? 320}/hr · Fuel & GST included
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTopupModal(false)}
+                  className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-[#152d5a]/10 bg-[#f8fafc] text-[#4b6390] transition-colors hover:bg-[#eef4fb] hover:text-[#152d5a] shrink-0"
+                  aria-label="Close"
                 >
-                  Add Hours to {activePackage.package_name || 'Block Time'}
-                </h2>
-                <p className="mt-0.5 text-[11px] sm:text-[13px] text-[#4b6390] font-sans">
-                  Locked-in rate: ${activePackage.rate_per_hour?.toFixed(0) ?? 320}/hr · Fuel & GST included
-                </p>
+                  <span className="material-symbols-outlined text-[18px]">close</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowTopupModal(false)}
-                className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-[#152d5a]/10 bg-[#f8fafc] text-[#4b6390] transition-colors hover:bg-[#eef4fb] hover:text-[#152d5a] shrink-0"
-                aria-label="Close"
-              >
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
-            </div>
 
-            {/* Scrollable Body with isModal={true} */}
-            <div className="flex-1 overflow-y-auto px-4 py-3.5 sm:px-7 sm:py-5">
-              <BlockTimeTopupCard
-                purchaseId={activePackage.id}
-                packageName={activePackage.package_name || 'Block Time'}
-                hoursPurchased={activePackage.hours_purchased || 10}
-                hoursRemaining={activePackage.hours_remaining ?? 0}
-                ratePerHour={activePackage.rate_per_hour ?? 320}
-                expiresAt={activePackage.expires_at ?? new Date().toISOString()}
-                validityDays={30}
-                isModal={true}
-              />
+              {/* Scrollable Body with isModal={true} */}
+              <div className="flex-1 overflow-y-auto px-4 py-3.5 sm:px-7 sm:py-5">
+                <BlockTimeTopupCard
+                  purchaseId={activePackage.id}
+                  packageName={activePackage.package_name || 'Block Time'}
+                  hoursPurchased={activePackage.hours_purchased || 10}
+                  hoursRemaining={activePackage.hours_remaining ?? 0}
+                  ratePerHour={activePackage.rate_per_hour ?? 320}
+                  expiresAt={activePackage.expires_at ?? new Date().toISOString()}
+                  validityDays={30}
+                  isModal={true}
+                />
+              </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </>
   )

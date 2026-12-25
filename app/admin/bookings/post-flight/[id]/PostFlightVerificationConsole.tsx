@@ -761,7 +761,7 @@ export default function PostFlightVerificationConsole({
       )}
       {success && (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800 flex items-center gap-2.5 shadow-sm">
-          <span className="material-symbols-outlined text-emerald-600 text-base">check_circle</span>
+          <span className="material-symbols-outlined shrink-0 text-emerald-600 text-base">check_circle</span>
           <span>{success}</span>
         </div>
       )}
@@ -770,7 +770,7 @@ export default function PostFlightVerificationConsole({
       <div className="rounded-2xl md:rounded-3xl border border-[var(--admin-border)] bg-white p-4 sm:p-6 md:p-7 shadow-[0_2px_12px_rgba(0,0,0,0.03)] space-y-4 sm:space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
               <span className="material-symbols-outlined text-lg">flight_takeoff</span>
             </span>
             <h2 className="text-base font-bold text-slate-900">Flight &amp; Pilot Overview</h2>
@@ -854,7 +854,7 @@ export default function PostFlightVerificationConsole({
       <div className="rounded-2xl md:rounded-3xl border border-[var(--admin-border)] bg-white p-4 sm:p-6 md:p-7 shadow-[0_2px_12px_rgba(0,0,0,0.03)] space-y-4 sm:space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
               <span className="material-symbols-outlined text-lg">speed</span>
             </span>
             <div>
@@ -1366,9 +1366,9 @@ export default function PostFlightVerificationConsole({
         {/* Meter Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* VDO Card */}
-          <div className="rounded-2xl border border-blue-200 bg-blue-50/30 p-5 flex flex-col justify-between space-y-3">
+          <div className="rounded-2xl border border-blue-200 bg-blue-50/30 p-4 sm:p-5 flex flex-col justify-between space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-sm font-bold text-slate-900">VDO (Engine / Billing Meter)</span>
                 <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-bold uppercase tracking-wider">
                   Billed
@@ -1395,9 +1395,9 @@ export default function PostFlightVerificationConsole({
           </div>
 
           {/* Air Switch Card */}
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-5 flex flex-col justify-between space-y-3">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5 flex flex-col justify-between space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-sm font-bold text-slate-900">Air Switch (Flight Meter / Log Count)</span>
                 <span className="text-[10px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-bold uppercase tracking-wider">
                   Flight Log
@@ -1459,7 +1459,7 @@ export default function PostFlightVerificationConsole({
       <div className="rounded-2xl md:rounded-3xl border border-[var(--admin-border)] bg-white p-4 sm:p-6 md:p-7 shadow-[0_2px_12px_rgba(0,0,0,0.03)] space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
               <span className="material-symbols-outlined text-lg">connecting_airports</span>
             </span>
             <div>
@@ -1467,7 +1467,7 @@ export default function PostFlightVerificationConsole({
               <p className="text-[11px] text-slate-500">Airports and landing counts declared by renter</p>
             </div>
           </div>
-          <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={handleAddLandingRow}
@@ -1537,7 +1537,7 @@ export default function PostFlightVerificationConsole({
       <div className="rounded-2xl md:rounded-3xl border border-[var(--admin-border)] bg-white p-4 sm:p-6 md:p-7 shadow-[0_2px_12px_rgba(0,0,0,0.03)] space-y-4 sm:space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
               <span className="material-symbols-outlined text-lg">receipt_long</span>
             </span>
             <div>
@@ -1562,7 +1562,7 @@ export default function PostFlightVerificationConsole({
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200 gap-2">
               <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-blue-100 text-[#1a4fd6]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-[#1a4fd6]">
                   <span className="material-symbols-outlined text-sm">call_split</span>
                 </span>
                 <span className="font-bold text-slate-800 text-xs">
@@ -1650,9 +1650,9 @@ export default function PostFlightVerificationConsole({
                   <button
                     type="button"
                     onClick={() => setBankReceiptViewerOpen(true)}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/80 p-3.5 text-xs font-bold text-[#1a4fd6] transition-all hover:border-[#1a4fd6] hover:bg-blue-100/60 text-center"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/80 p-3.5 text-xs font-bold text-[#1a4fd6] transition-all hover:border-[#1a4fd6] hover:bg-blue-100/60 text-center [overflow-wrap:anywhere]"
                   >
-                    <span className="material-symbols-outlined text-lg">open_in_new</span>
+                    <span className="material-symbols-outlined shrink-0 text-lg">open_in_new</span>
                     View Uploaded Bank Transfer Receipt Document ({bankReceiptFilename || 'Receipt File'})
                   </button>
                 </div>
@@ -1706,9 +1706,9 @@ export default function PostFlightVerificationConsole({
                 <button
                   type="button"
                   onClick={() => setBankReceiptViewerOpen(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/50 p-4 text-xs font-bold text-[#1a4fd6] transition-all hover:border-[#1a4fd6] hover:bg-blue-50 text-center"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/50 p-4 text-xs font-bold text-[#1a4fd6] transition-all hover:border-[#1a4fd6] hover:bg-blue-50 text-center [overflow-wrap:anywhere]"
                 >
-                  <span className="material-symbols-outlined text-xl">open_in_new</span>
+                  <span className="material-symbols-outlined shrink-0 text-xl">open_in_new</span>
                   View Uploaded Bank Transfer Receipt Document ({bankReceiptFilename || 'Receipt File'})
                 </button>
               </div>
@@ -1768,7 +1768,7 @@ export default function PostFlightVerificationConsole({
       <div className="rounded-2xl md:rounded-3xl border border-[var(--admin-border)] bg-white p-4 sm:p-6 md:p-7 shadow-[0_2px_12px_rgba(0,0,0,0.03)] space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#1a4fd6]">
               <span className="material-symbols-outlined text-lg">calculate</span>
             </span>
             <div>
@@ -1785,10 +1785,10 @@ export default function PostFlightVerificationConsole({
           {isBlockTime ? (
             <div className="space-y-2">
               {blockHoursDeducted > 0 && (
-                <div className="flex justify-between items-center text-slate-700 bg-blue-50/70 p-3 rounded-xl border border-blue-100">
+                <div className="flex justify-between gap-3 items-center text-slate-700 bg-blue-50/70 p-3 rounded-xl border border-blue-100">
                   <div className="space-y-0.5">
                     <span className="font-bold text-slate-900 flex items-center gap-1.5 text-xs">
-                      <span className="material-symbols-outlined text-sm text-[#1a4fd6]">inventory_2</span>
+                      <span className="material-symbols-outlined shrink-0 text-sm text-[#1a4fd6]">inventory_2</span>
                       Block Time Drawdown &mdash; {blockTimeDetails?.packageName || 'Starter Block'}
                     </span>
                     <span className="text-[11px] text-slate-600 block">
@@ -1814,35 +1814,35 @@ export default function PostFlightVerificationConsole({
                       </span>
                     ) : null}
                   </div>
-                  <span className="font-bold text-slate-900 tabular-nums text-xs">
+                  <span className="shrink-0 font-bold text-slate-900 tabular-nums text-xs">
                     $0.00 AUD
                   </span>
                 </div>
               )}
 
               {blockOverageHours > 0 && (
-                <div className="flex justify-between items-center text-amber-950 bg-amber-50/80 p-3 rounded-xl border border-amber-200">
+                <div className="flex justify-between gap-3 items-center text-amber-950 bg-amber-50/80 p-3 rounded-xl border border-amber-200">
                   <div className="space-y-0.5">
                     <span className="font-bold flex items-center gap-1.5 text-xs text-amber-900">
-                      <span className="material-symbols-outlined text-sm text-amber-600">warning</span>
+                      <span className="material-symbols-outlined shrink-0 text-sm text-amber-600">warning</span>
                       Flight Time Overage ({blockOverageHours.toFixed(1)} hrs &times; {formattedStandardHourlyRate})
                     </span>
                     <span className="text-[11px] text-amber-700 block">
                       Flown hours exceeding package balance billed at standard rate
                     </span>
                   </div>
-                  <span className="font-bold tabular-nums text-xs text-amber-900">
+                  <span className="shrink-0 font-bold tabular-nums text-xs text-amber-900">
                     ${(blockOverageAmountCents / 100).toFixed(2)} AUD
                   </span>
                 </div>
               )}
             </div>
           ) : (
-            <div className="flex justify-between text-slate-700">
+            <div className="flex justify-between gap-3 text-slate-700">
               <span>
                 Flight Time ({currentVdoNum ? currentVdoNum.toFixed(1) : 0} hrs &times; {formattedHourlyRate}):
               </span>
-              <span className="font-semibold text-slate-900 tabular-nums">
+              <span className="shrink-0 font-semibold text-slate-900 tabular-nums">
                 ${(currentFlightChargeCents / 100).toFixed(2)}
               </span>
             </div>
@@ -1850,50 +1850,50 @@ export default function PostFlightVerificationConsole({
 
           {currentLandingSubtotalCents > 0 && (
             <div className="space-y-1">
-              <div className="flex justify-between text-slate-700">
+              <div className="flex justify-between gap-3 text-slate-700">
                 <span>Airport Landing Fees Subtotal:</span>
-                <span className="font-semibold text-slate-900 tabular-nums">
+                <span className="shrink-0 font-semibold text-slate-900 tabular-nums">
                   ${(currentLandingSubtotalCents / 100).toFixed(2)}
                 </span>
               </div>
               {calculatedLandings.map((cl, i) => (
-                <div key={i} className="flex justify-between text-[11px] text-slate-500 pl-3">
+                <div key={i} className="flex justify-between gap-3 text-[11px] text-slate-500 pl-3">
                   <span>{cl.icaoCode} &middot; {cl.airportName} (${(cl.rateCents / 100).toFixed(2)} &times; {cl.landingCount})</span>
-                  <span className="tabular-nums font-medium">${(cl.totalCents / 100).toFixed(2)}</span>
+                  <span className="shrink-0 tabular-nums font-medium">${(cl.totalCents / 100).toFixed(2)}</span>
                 </div>
               ))}
             </div>
           )}
 
           {creditAppliedCents > 0 && (
-            <div className="flex justify-between text-emerald-700 font-medium">
+            <div className="flex justify-between gap-3 text-emerald-700 font-medium">
               <span>Advance / Customer Credit Applied:</span>
-              <span className="tabular-nums">-${(creditAppliedCents / 100).toFixed(2)}</span>
+              <span className="shrink-0 tabular-nums">-${(creditAppliedCents / 100).toFixed(2)}</span>
             </div>
           )}
 
           <div className="pt-3 border-t-2 border-slate-900 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1.5 sm:gap-2 text-sm font-bold text-slate-900">
-            <div className="flex items-baseline gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span>Calculated Total Settlement:</span>
               <span className="text-[11px] text-slate-500 font-normal">(Included all GST)</span>
             </div>
-            <span className="text-xl sm:text-lg text-[#1a4fd6] tabular-nums">{formattedTotal}</span>
+            <span className="shrink-0 text-xl sm:text-lg text-[#1a4fd6] tabular-nums">{formattedTotal}</span>
           </div>
 
           {refundDecision === 'accepted' && Number(refundAmount || 0) > 0 && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 space-y-1.5">
-              <div className="flex justify-between items-center text-xs font-semibold text-emerald-800">
+              <div className="flex justify-between gap-3 items-center text-xs font-semibold text-emerald-800">
                 <span className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-sm text-emerald-600">currency_exchange</span>
+                  <span className="material-symbols-outlined shrink-0 text-sm text-emerald-600">currency_exchange</span>
                   Actual Hours Refund Approved:
                 </span>
-                <span className="font-bold tabular-nums text-emerald-700">
+                <span className="shrink-0 font-bold tabular-nums text-emerald-700">
                   -${Number(refundAmount).toFixed(2)} AUD
                 </span>
               </div>
-              <div className="flex justify-between items-center text-xs font-bold text-slate-900 pt-1 border-t border-emerald-200/60">
+              <div className="flex justify-between gap-3 items-center text-xs font-bold text-slate-900 pt-1 border-t border-emerald-200/60">
                 <span>Net Actual Paid (After Refund):</span>
-                <span className="text-sm font-extrabold text-[#152d5a] tabular-nums">
+                <span className="shrink-0 text-sm font-extrabold text-[#152d5a] tabular-nums">
                   ${Math.max(0, (currentTotalAmountCents - Math.round(Number(refundAmount) * 100)) / 100).toFixed(2)} AUD
                 </span>
               </div>
@@ -1905,47 +1905,47 @@ export default function PostFlightVerificationConsole({
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                 Payments Received on File Breakdown
               </span>
-              <div className="flex justify-between items-center text-slate-700 font-medium">
+              <div className="flex justify-between gap-3 items-center text-slate-700 font-medium">
                 <span className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-sm text-[#1a4fd6]">account_balance</span>
+                  <span className="material-symbols-outlined shrink-0 text-sm text-[#1a4fd6]">account_balance</span>
                   1. Initial NAB Direct Bank Transfer:
                 </span>
-                <span className="font-bold text-blue-700 tabular-nums">
+                <span className="shrink-0 font-bold text-blue-700 tabular-nums">
                   ${(bankTransferPaidCents / 100).toFixed(2)} AUD
                 </span>
               </div>
-              <div className="flex justify-between items-center text-slate-700 font-medium">
+              <div className="flex justify-between gap-3 items-center text-slate-700 font-medium">
                 <span className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-sm text-emerald-600">credit_card</span>
+                  <span className="material-symbols-outlined shrink-0 text-sm text-emerald-600">credit_card</span>
                   2. Stripe Online Card Top-Up:
                 </span>
-                <span className="font-bold text-emerald-700 tabular-nums">
+                <span className="shrink-0 font-bold text-emerald-700 tabular-nums">
                   ${(cardPaidCents / 100).toFixed(2)} AUD
                 </span>
               </div>
               <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-slate-900 font-bold">
                 <span>Total Upfront &amp; Online Payments:</span>
-                <span className="text-emerald-800 tabular-nums font-bold">
+                <span className="shrink-0 text-emerald-800 tabular-nums font-bold">
                   ${(effectiveUpfrontPaidCents / 100).toFixed(2)} AUD
                 </span>
               </div>
             </div>
           ) : effectiveUpfrontPaidCents > 0 ? (
-            <div className="flex justify-between items-center text-slate-600 font-medium pt-1">
+            <div className="flex justify-between gap-3 items-center text-slate-600 font-medium pt-1">
               <span>Customer Payment on File ({hasBankTransfer || paymentMethod === 'bank_transfer' ? 'NAB Bank Transfer' : 'Stripe Card'}):</span>
-              <span className="tabular-nums text-emerald-700 font-bold">
+              <span className="shrink-0 tabular-nums text-emerald-700 font-bold">
                 ${(effectiveUpfrontPaidCents / 100).toFixed(2)}
               </span>
             </div>
           ) : null}
 
           {effectiveUpfrontPaidCents > 0 && remainingBalanceCents === 0 && (
-            <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/80 flex items-center justify-between text-emerald-950 font-medium">
-              <span className="flex items-center gap-2 text-xs">
-                <span className="material-symbols-outlined text-emerald-600 text-base">check_circle</span>
+            <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/80 flex flex-col items-start sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 text-emerald-950 font-medium">
+              <span className="flex items-start sm:items-center gap-2 text-xs">
+                <span className="material-symbols-outlined shrink-0 text-emerald-600 text-base">check_circle</span>
                 <span>Payment Settled in Full &mdash; No outstanding balance required</span>
               </span>
-              <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider">Settled</span>
+              <span className="pl-[30px] sm:pl-0 text-xs font-bold text-emerald-700 uppercase tracking-wider">Settled</span>
             </div>
           )}
 
@@ -1959,7 +1959,7 @@ export default function PostFlightVerificationConsole({
                   Admin can request this difference via clarification or override &amp; settle if received
                 </span>
               </div>
-              <span className="text-base sm:text-base font-extrabold tabular-nums text-amber-800 self-start sm:self-auto">
+              <span className="shrink-0 text-base sm:text-base font-extrabold tabular-nums text-amber-800 self-start sm:self-auto">
                 {formattedDifference}
               </span>
             </div>
@@ -2032,8 +2032,8 @@ export default function PostFlightVerificationConsole({
           </div>
         ) : (
           <>
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-100 pb-4">
-              <div className="flex-1">
+            <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex-1 pr-10 lg:pr-0">
                 <h2 className="text-base font-bold text-slate-900">Admin Review Decision</h2>
                 <p className="text-xs text-slate-500">
                   Verify flight meters and payment to finalize this booking or request corrections
@@ -2042,7 +2042,7 @@ export default function PostFlightVerificationConsole({
 
               <div className="flex items-center gap-2 w-full lg:w-auto justify-between lg:justify-end">
                 {/* Decision Mode Toggle */}
-                <div className="flex flex-row items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200 flex-1 sm:flex-none">
+                <div className="grid grid-cols-1 min-[480px]:grid-cols-2 sm:flex sm:flex-row sm:items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200 flex-1 sm:flex-none">
                   <button
                     type="button"
                     onClick={() => setActiveDecision('approve')}
@@ -2088,7 +2088,7 @@ export default function PostFlightVerificationConsole({
                 <button
                   type="button"
                   onClick={() => setIsReviewDecisionCollapsed((prev) => !prev)}
-                  className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+                  className="absolute -top-1 right-0 lg:static w-8 h-8 flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
                   title={isReviewDecisionCollapsed ? 'Expand Admin Review Decision' : 'Hide / Collapse Admin Review Decision'}
                   aria-label={isReviewDecisionCollapsed ? 'Expand Admin Review Decision' : 'Hide / Collapse Admin Review Decision'}
                 >
@@ -2176,7 +2176,7 @@ export default function PostFlightVerificationConsole({
                         <button
                           type="submit"
                           disabled={loading || !overrideConfirmed || Boolean(actualHoursRefundRequest?.requested && refundDecision === null && !deferRefundDecision)}
-                          className={`w-full flex items-center justify-center gap-2 rounded-xl px-6 py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50 ${
+                          className={`w-full flex items-center justify-center gap-2 rounded-xl px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50 ${
                             overrideConfirmed && !(actualHoursRefundRequest?.requested && refundDecision === null && !deferRefundDecision)
                               ? 'bg-emerald-700 hover:bg-emerald-800 ring-2 ring-emerald-400'
                               : 'bg-slate-400 cursor-not-allowed'
@@ -2230,7 +2230,7 @@ export default function PostFlightVerificationConsole({
                         <button
                           type="submit"
                           disabled={loading}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-700 px-6 py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50"
+                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-700 px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50"
                         >
                           <LoadingButtonContent
                             loading={loading}
@@ -2348,7 +2348,7 @@ export default function PostFlightVerificationConsole({
                         <button
                           type="submit"
                           disabled={loading || Boolean(actualHoursRefundRequest?.requested && refundDecision === null && !deferRefundDecision)}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-6 py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                          className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         >
                           <LoadingButtonContent
                             loading={loading}
@@ -2535,7 +2535,7 @@ export default function PostFlightVerificationConsole({
                     <button
                       type="submit"
                       disabled={loading}
-                      className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-6 py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50"
+                      className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-4 sm:px-6 py-3.5 sm:py-4 text-sm font-bold text-white shadow-md transition-all disabled:opacity-50"
                     >
                       <LoadingButtonContent loading={loading} loadingLabel="Sending Clarification Request...">
                         <span className="material-symbols-outlined text-lg">forward_to_inbox</span>

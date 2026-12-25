@@ -302,7 +302,14 @@ function getRentalPaymentActionState(
   }
 
   if (latestSubmission?.status === 'rejected') {
-    return null
+    return {
+      title: 'Awaiting new payment proof',
+      description: 'Payment proof was rejected. Waiting for the customer to upload a new bank transfer receipt.',
+      nextStep: 'View booking',
+      actionTone: 'amber',
+      href: `/admin/bookings/requests/${booking.id}#standard-bank-transfer-review`,
+      receivedAt: latestSubmission.reviewed_at ?? latestSubmission.updated_at ?? invoice.updated_at,
+    }
   }
 
   if (invoice.status === 'failed' && invoice.payment_method !== 'bank_transfer') {
