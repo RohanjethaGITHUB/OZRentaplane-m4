@@ -6,7 +6,7 @@ import { currentAdminId } from '@/lib/xero/require-admin'
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-const SETTINGS_PATH = '/admin/settings/xero'
+const SETTINGS_PATH = '/admin/settings'
 
 /** Admin clicks "Connect to Xero": send them to Xero's consent screen. */
 export async function GET(request: NextRequest) {

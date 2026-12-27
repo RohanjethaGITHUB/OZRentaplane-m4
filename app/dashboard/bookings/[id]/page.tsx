@@ -1,6 +1,8 @@
 import { redirect, notFound } from 'next/navigation'
 import Link from 'next/link'
 import { createClient, getCachedProfile, getCachedUser } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { isXeroAutoConfirmOn } from '@/lib/xero/sync'
 import CustomerBookingShell from '../CustomerBookingShell'
 import PortalPageHero from '@/components/PortalPageHero'
 import ClarificationResponseForm from './ClarificationResponseForm'
@@ -351,7 +353,9 @@ function NextActionCard({
   checkoutLifecycleStatus,
   pendingRescheduleRequest,
   latestRescheduleRequest,
+  autoConfirmBankTransfers = false,
 }: {
+  autoConfirmBankTransfers?: boolean
   status:                   string
   bookingType:              string
   adminNotes?:              string | null
@@ -560,6 +564,7 @@ function NextActionCard({
         landingCharges={checkoutLandingCharges}
         bankTransferSubmission={bankTransferSubmission}
         bankDetails={bankDetails ?? undefined}
+        autoConfirm={autoConfirmBankTransfers}
       />
     )
   }
@@ -569,6 +574,7 @@ function NextActionCard({
       return (
         <BookingPaymentCard
           bookingId={bookingId}
+          autoConfirm={autoConfirmBankTransfers}
           invoice={bookingInvoice}
           landingCharges={invoiceLandingCharges}
           bankTransferSubmission={standardBankTransferSub}
@@ -583,6 +589,7 @@ function NextActionCard({
         <BookingPaymentCard
           bookingId={bookingId}
           isBlockTime
+          autoConfirm={autoConfirmBankTransfers}
           invoice={{
             id: blockTimePayInvoice.id,
             invoice_number: blockTimePayInvoice.invoice_number,
@@ -1355,6 +1362,9 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
 
   const aircraft    = Array.isArray(booking.aircraft) ? booking.aircraft[0] : booking.aircraft
   const status      = deriveBookingStatusForFlightRecord(booking)
+  // Wording only: tells the customer a submitted bank transfer is confirmed
+  // automatically once paid (Xero on + auto-approve on). Never throws.
+  const autoConfirmBankTransfers = await isXeroAutoConfirmOn(createAdminClient())
   const bookingType = (booking as { booking_type?: string }).booking_type ?? 'standard'
   const isCheckout  = bookingType === 'checkout'
   const isMultiDayBooking =
@@ -2671,6 +2681,7 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
 
         {/* ─── Bottom row: full-width Next Action ─────────────────────────── */}
         <NextActionCard
+          autoConfirmBankTransfers={autoConfirmBankTransfers}
           status={status}
           bookingType={bookingType}
           adminNotes={adminNotes}

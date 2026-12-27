@@ -104,6 +104,25 @@ export async function isXeroActive(admin: SupabaseClient): Promise<boolean> {
   return settings?.enabled === true && conn?.status === 'connected'
 }
 
+/**
+ * True when a bank transfer the customer submits now will be confirmed
+ * automatically once it is paid in Xero (integration on, connected and
+ * auto-approve on). Used only to choose the wording customers see; never
+ * throws (any failure = false, so the normal "admin will check" text shows).
+ */
+export async function isXeroAutoConfirmOn(admin: SupabaseClient): Promise<boolean> {
+  try {
+    const [{ data: settings, error: settingsErr }, { data: conn }] = await Promise.all([
+      admin.from('xero_settings').select('enabled, auto_approve').eq('id', 1).maybeSingle(),
+      admin.from('xero_connection').select('status').eq('id', 1).maybeSingle(),
+    ])
+    if (settingsErr) return false
+    return settings?.enabled === true && settings?.auto_approve === true && conn?.status === 'connected'
+  } catch {
+    return false
+  }
+}
+
 // ─── Small helpers ───────────────────────────────────────────────────────────
 
 const aud = (cents: number) => `$${(cents / 100).toFixed(2)}`

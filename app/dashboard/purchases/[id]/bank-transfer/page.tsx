@@ -8,6 +8,9 @@ import { formatBonusHours, getLivePromotion, getPackagePromo } from '@/lib/promo
 import { formatDateFromISO } from '@/lib/formatDateTime'
 import { cancelPendingBlockTimePurchase } from '@/app/actions/payment'
 import BankTransferReceiptForm from './BankTransferReceiptForm'
+import BankTransferWaitNote, { AUTO_CONFIRM_ETA } from '@/components/customer/BankTransferWaitNote'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { isXeroAutoConfirmOn } from '@/lib/xero/sync'
 
 export const metadata = { title: 'Bank Transfer | OZRentAPlane' }
 export const dynamic = 'force-dynamic'
@@ -71,6 +74,7 @@ export default async function BlockTimeBankTransferPage({ params }: { params: Pr
 
   const isPending = purchase.status === 'pending'
   const awaitingReview = isPending && latest?.status === 'pending_review'
+  const autoConfirm = awaitingReview ? await isXeroAutoConfirmOn(createAdminClient()) : false
   const needsNewReceipt = isPending && (latest?.status === 'resubmission_requested' || latest?.status === 'rejected')
   const isActive = purchase.status === 'active'
 
@@ -95,7 +99,7 @@ export default async function BlockTimeBankTransferPage({ params }: { params: Pr
           isActive
             ? { label: 'Package active', color: 'green', pulse: true }
             : awaitingReview
-              ? { label: 'Awaiting admin review', color: 'amber', pulse: true }
+              ? { label: autoConfirm ? 'Receipt received' : 'Awaiting admin review', color: 'amber', pulse: true }
               : { label: 'Payment required', color: 'slate' }
         }
       />
@@ -150,13 +154,20 @@ export default async function BlockTimeBankTransferPage({ params }: { params: Pr
               <h2 className="text-xs font-bold uppercase tracking-widest text-[#1a4fd6]">Receipt submitted</h2>
             </div>
             <p className="mb-4 text-sm leading-relaxed text-[#4b6390]">
-              Thanks — we have your receipt (submitted {formatDateFromISO(latest!.submitted_at)}). An admin will verify the payment, usually within{' '}
-              <span className="font-medium text-amber-600">2 to 24 hours</span>. You will get an email as soon as your package is active.
+              Thanks — we have your receipt (submitted {formatDateFromISO(latest!.submitted_at)}).{' '}
+              {autoConfirm ? (
+                <>
+                  Your package is activated automatically as soon as your payment reaches our bank, usually within{' '}
+                  <span className="font-medium text-emerald-700">{AUTO_CONFIRM_ETA}</span>.
+                </>
+              ) : (
+                <>
+                  An admin will verify the payment, usually within <span className="font-medium text-amber-600">2 to 24 hours</span>.
+                </>
+              )}{' '}
+              You will get an email as soon as your package is active.
             </p>
-            <div className="flex items-center gap-2 rounded-lg border border-[#152d5a]/10 bg-[#f0f6ff] p-3 text-sm text-[#152d5a]">
-              <span className="material-symbols-outlined text-[18px] text-[#1a4fd6]">pending_actions</span>
-              Awaiting admin review — no further action needed
-            </div>
+            <BankTransferWaitNote autoConfirm={autoConfirm} subject="package" short />
             <p className="mt-3 text-[11px] text-[#4b6390]">
               Payment reference: <span className="font-mono text-[#152d5a]">{reference}</span>
             </p>

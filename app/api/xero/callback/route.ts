@@ -11,7 +11,7 @@ import { currentAdminId } from '@/lib/xero/require-admin'
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-const SETTINGS_PATH = '/admin/settings/xero'
+const SETTINGS_PATH = '/admin/settings'
 
 function back(request: NextRequest, query: string) {
   const response = NextResponse.redirect(new URL(`${SETTINGS_PATH}?${query}`, request.url))

@@ -61,7 +61,7 @@ export default async function XeroPaymentNote({ bookingId }: { bookingId: string
       {link.approval_state === 'needs_review' && link.review_reason && !(paid > 0 && link.xero_status !== 'PAID') && (
         <p className="mt-1 text-xs">{link.review_reason}</p>
       )}
-      <Link href="/admin/settings/xero" className="mt-1 inline-block text-xs underline">
+      <Link href="/admin/settings" className="mt-1 inline-block text-xs underline">
         Open Xero settings
       </Link>
     </div>
