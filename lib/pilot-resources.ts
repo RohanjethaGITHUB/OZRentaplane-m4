@@ -7,6 +7,8 @@ export type PilotResource = {
   title: string
   description: string
   href: string
+  /** Defaults to a PDF document. */
+  kind?: 'photo'
 }
 
 export const PILOT_RESOURCES: PilotResource[] = [
@@ -49,5 +51,17 @@ export const PILOT_RESOURCES: PilotResource[] = [
     title: 'Bendix/King KMA 24 / 24H Audio Control Guide',
     description: "Download the pilot's guide and operating specifications for the Bendix/King KMA 24 and KMA 24H audio control systems.",
     href: '/resources/KMA24_audio_panel.pdf',
+  },
+  {
+    title: 'Hangar Facilities',
+    description: 'A look inside the hangar, including the desk, printer and seating area.',
+    href: '/resources/Hangar-Facilities.jpg',
+    kind: 'photo',
+  },
+  {
+    title: 'Hangar Water Fridge',
+    description: 'The fridge with bottled water, located next to the desk in the hangar.',
+    href: '/resources/Hangar-Water-Fridge.jpg',
+    kind: 'photo',
   },
 ]

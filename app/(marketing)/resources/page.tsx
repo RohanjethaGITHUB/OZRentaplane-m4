@@ -61,7 +61,7 @@ export default function ResourcesPage() {
             {PILOT_RESOURCES.map((resource) => (
               <article key={resource.href} className="rounded-2xl border border-mkt-subtle bg-mkt-lift p-7 md:p-8 flex flex-col shadow-[0_4px_20px_rgba(15,40,90,0.09)]">
                 <p className="font-sans text-[10px] font-semibold tracking-[0.22em] uppercase text-brand-blue/50 mb-3">
-                  PDF Document
+                  {resource.kind === 'photo' ? 'Photo' : 'PDF Document'}
                 </p>
                 <h2 className="font-serif text-2xl text-deep-ink mb-3">
                   {resource.title}
@@ -75,7 +75,7 @@ export default function ResourcesPage() {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 self-start rounded-md bg-brand-blue text-white px-6 py-3 font-sans font-bold text-xs tracking-[0.14em] uppercase hover:bg-[#1541b1] transition-colors duration-200"
                 >
-                  View / Download PDF
+                  {resource.kind === 'photo' ? 'View Photo' : 'View / Download PDF'}
                 </a>
               </article>
             ))}
