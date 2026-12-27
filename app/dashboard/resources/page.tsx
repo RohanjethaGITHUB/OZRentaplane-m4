@@ -1,42 +1,17 @@
 import { redirect } from 'next/navigation'
 import { getCachedUser } from '@/lib/supabase/server'
 import PortalPageHero from '@/components/PortalPageHero'
+import { PILOT_RESOURCES } from '@/lib/pilot-resources'
 
 export const metadata = { title: 'Pilot Resources | OZRentAPlane' }
 
 const RESOURCES = [
-  {
+  ...PILOT_RESOURCES.map((resource) => ({
+    ...resource,
     tag: 'PDF Document',
-    title: "Cessna 172N Pilot's Operating Handbook",
-    description: "Download the Pilot's Operating Handbook for the Cessna 172N Skyhawk.",
-    href: '/resources/POH-Cessna172N-1980.pdf',
     actionLabel: 'View / Download PDF',
     isAvailable: true,
-  },
-  {
-    tag: 'PDF Document',
-    title: "Garmin aera 760 Pilot's Guide",
-    description: "Download the Pilot's Guide for the Garmin aera 760 portable aviation navigator.",
-    href: '/resources/Garmin.pdf',
-    actionLabel: 'View / Download PDF',
-    isAvailable: true,
-  },
-  {
-    tag: 'PDF Document',
-    title: 'Flightcom 403mc Voice-Activated Intercom Manual',
-    description: 'Download the installation and operating manual for the Flightcom Model 403mc voice-activated intercom.',
-    href: '/resources/flightcom-403mc-intercom-user-manual.pdf',
-    actionLabel: 'View / Download PDF',
-    isAvailable: true,
-  },
-  {
-    tag: 'PDF Document',
-    title: 'Bendix/King KMA 24 / 24H Audio Control Guide',
-    description: "Download the pilot's guide and operating specifications for the Bendix/King KMA 24 and KMA 24H audio control systems.",
-    href: '/resources/KMA24_audio_panel.pdf',
-    actionLabel: 'View / Download PDF',
-    isAvailable: true,
-  },
+  })),
   {
     tag: 'Updates',
     title: 'More Resources Coming Soon',
