@@ -1,5 +1,6 @@
 import { renderBaseTemplate } from './base-template'
 import { getAppUrl } from '../app-url'
+import { flightResourcesHtml } from './flight-resources'
 
 const appUrl = getAppUrl()
 
@@ -58,6 +59,7 @@ export function rentalBookingConfirmedCustomerEmail(opts: {
             <li>Submit your flight readings promptly in the pilot portal upon return.</li>
           </ul>
         </div>
+        ${flightResourcesHtml()}
       `,
       ctaLabel: 'View My Booking',
       ctaUrl: `${appUrl}/dashboard/bookings/${opts.bookingId}`,
@@ -324,7 +326,10 @@ export function cancellationRequestedEmail() {
   }
 }
 
-export function proxyBookingConfirmedEmail(details: Record<string, string | null>) {
+export function proxyBookingConfirmedEmail(
+  details: Record<string, string | null>,
+  options: { includeFlightResources?: boolean } = {},
+) {
   const bookingTypeLabel = details.bookingTypeLabel ?? 'Flight'
   const bookingTypeLower = details.bookingTypeLower ?? 'flight'
 
@@ -338,6 +343,7 @@ export function proxyBookingConfirmedEmail(details: Record<string, string | null
         { label: 'Date', value: details.date },
         { label: 'Time', value: details.time },
       ],
+      extraHtml: options.includeFlightResources ? flightResourcesHtml() : undefined,
       ctaLabel: 'View My Booking',
       ctaUrl: `${appUrl}/dashboard/bookings`,
     }),

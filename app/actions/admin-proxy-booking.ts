@@ -167,7 +167,7 @@ export async function createProxyBooking(formData: FormData): Promise<ProxyBooki
 
     if (typeof bookingId === 'string' && bookingId) {
       const [{ data: customerProfile }, { data: aircraft }] = await Promise.all([
-        supabase.from('profiles').select('full_name, email').eq('id', customerId).single(),
+        supabase.from('profiles').select('full_name, email, pilot_clearance_status').eq('id', customerId).single(),
         supabase
           .from('aircraft')
           .select('registration, display_name, aircraft_type')
@@ -192,6 +192,7 @@ export async function createProxyBooking(formData: FormData): Promise<ProxyBooki
           scheduledStart: startUtc,
           scheduledEnd: endUtc,
           adminNotes: adminNotes ?? undefined,
+          pilotCleared: customerProfile.pilot_clearance_status === 'cleared_to_fly',
         }).catch((err) => console.error('Email failed:', err))
       }
     }

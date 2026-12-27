@@ -528,6 +528,7 @@ export async function notifyProxyBookingCreated(opts: {
   scheduledStart: string
   scheduledEnd: string
   adminNotes?: string
+  pilotCleared?: boolean
 }) {
   const bookingTypeLabel = formatBookingTypeLabel(opts.bookingType)
   const bookingTypeLower = opts.bookingType
@@ -535,14 +536,17 @@ export async function notifyProxyBookingCreated(opts: {
   const date = formatSydneyDate(opts.scheduledStart)
   const time = formatSydneyTimeRange(opts.scheduledStart, opts.scheduledEnd)
 
-  const customerTemplate = proxyBookingConfirmedEmail({
-    bookingTypeLabel,
-    bookingTypeLower,
-    customerName: opts.customerName,
-    aircraft: aircraftLabel,
-    date,
-    time,
-  })
+  const customerTemplate = proxyBookingConfirmedEmail(
+    {
+      bookingTypeLabel,
+      bookingTypeLower,
+      customerName: opts.customerName,
+      aircraft: aircraftLabel,
+      date,
+      time,
+    },
+    { includeFlightResources: opts.bookingType === 'standard' && opts.pilotCleared === true },
+  )
 
   await sendEmail({
     to: opts.customerEmail,

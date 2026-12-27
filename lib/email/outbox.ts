@@ -470,6 +470,8 @@ export type UpcomingFlightReminderPayload = {
   bookingType: 'standard' | 'checkout' | string
   hoursUntilFlight: number
   status?: string
+  /** Cleared pilot with a confirmed rental: email includes the hangar video and documents. */
+  includeFlightResources?: boolean
   /** Full start / end with Sydney time zone, and the booked length (admin alert). */
   startLabel?: string
   endLabel?: string
@@ -1127,6 +1129,8 @@ export type UpcomingFlightReminderInput = {
   bookingType: 'standard' | 'checkout' | string
   hoursUntilFlight: number
   status?: string
+  /** Cleared pilot with a confirmed rental: email includes the hangar video and documents. */
+  includeFlightResources?: boolean
   scheduledStartIso: string
   startLabel?: string
   endLabel?: string
@@ -1166,6 +1170,7 @@ export async function enqueueUpcomingFlightReminder48hEmails(opts: UpcomingFligh
       idempotencyKey: `upcoming-flight-48h:customer:${opts.bookingId}:${scheduleHash}`,
       payload: {
         kind: 'upcoming_flight_reminder_48h',
+        includeFlightResources: opts.includeFlightResources,
         bookingId: opts.bookingId,
         customerId: opts.customerId,
         customerName: opts.customerName,
@@ -1222,6 +1227,7 @@ export async function enqueueUpcomingFlightReminder12hEmails(opts: UpcomingFligh
       idempotencyKey: `upcoming-flight-12h:customer:${opts.bookingId}:${scheduleHash}`,
       payload: {
         kind: 'upcoming_flight_reminder_12h',
+        includeFlightResources: opts.includeFlightResources,
         bookingId: opts.bookingId,
         customerId: opts.customerId,
         customerName: opts.customerName,
@@ -2803,6 +2809,7 @@ export function renderOutboxEmail(job: EmailOutboxJob): SendEmailInput {
       bookingType: payload.bookingType,
       hoursUntilFlight: payload.hoursUntilFlight,
       bookingId: payload.bookingId,
+      includeFlightResources: payload.includeFlightResources,
     })
     return {
       to: job.recipient_email,

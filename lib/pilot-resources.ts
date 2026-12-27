@@ -7,8 +7,6 @@ export type PilotResource = {
   title: string
   description: string
   href: string
-  /** Defaults to a PDF document. */
-  kind?: 'photo'
 }
 
 export const PILOT_RESOURCES: PilotResource[] = [
@@ -54,14 +52,7 @@ export const PILOT_RESOURCES: PilotResource[] = [
   },
   {
     title: 'Hangar Facilities',
-    description: 'A look inside the hangar, including the desk, printer and seating area.',
-    href: '/resources/Hangar-Facilities.jpg',
-    kind: 'photo',
-  },
-  {
-    title: 'Hangar Water Fridge',
-    description: 'The fridge with bottled water, located next to the desk in the hangar.',
-    href: '/resources/Hangar-Water-Fridge.jpg',
-    kind: 'photo',
+    description: 'Photos of the hangar, including the desk, printer, seating area and the fridge with bottled water.',
+    href: '/resources/Hangar-Facilities.pdf',
   },
 ]

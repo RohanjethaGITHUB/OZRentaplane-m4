@@ -8,8 +8,8 @@ export const metadata = { title: 'Pilot Resources | OZRentAPlane' }
 const RESOURCES = [
   ...PILOT_RESOURCES.map((resource) => ({
     ...resource,
-    tag: resource.kind === 'photo' ? 'Photo' : 'PDF Document',
-    actionLabel: resource.kind === 'photo' ? 'View Photo' : 'View / Download PDF',
+    tag: 'PDF Document',
+    actionLabel: 'View / Download PDF',
     isAvailable: true,
   })),
   {
