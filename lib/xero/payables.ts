@@ -409,5 +409,5 @@ export function adminPathForLink(link: { source_type: XeroSourceType; booking_id
     return `/admin/block-time-purchases/${link.purchase_id}`
   }
   if (link.booking_id) return `/admin/bookings/requests/${link.booking_id}`
-  return '/admin/settings/xero'
+  return '/admin/settings'
 }

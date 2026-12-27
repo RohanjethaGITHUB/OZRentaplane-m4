@@ -1,5 +1,6 @@
 'use client'
 
+import BankTransferWaitNote from '@/components/customer/BankTransferWaitNote'
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import {
@@ -15,6 +16,8 @@ const STRIPE_FIXED_FEE_CENTS  = 30
 const ENABLE_SURCHARGE         = true
 
 type Props = {
+  /** Xero is set to confirm paid bank transfers automatically */
+  autoConfirm?: boolean
   bookingId: string
   isBlockTime?: boolean
   invoice: {
@@ -68,6 +71,7 @@ function money(cents: number) {
 export default function BookingPaymentCard({
   bookingId,
   isBlockTime = false,
+  autoConfirm = false,
   invoice,
   landingCharges = [],
   bankTransferSubmission,
@@ -165,12 +169,11 @@ export default function BookingPaymentCard({
           <h3 className="text-xs font-bold uppercase tracking-widest text-[#1a4fd6]">Payment Submitted</h3>
         </div>
         <p className="text-sm text-[#4b6390] leading-relaxed mb-4">
-          Your bank-transfer proof has been submitted. An admin will review it before your booking payment is confirmed.
+          {autoConfirm
+            ? 'Your bank-transfer proof has been submitted.'
+            : 'Your bank-transfer proof has been submitted. An admin will review it before your booking payment is confirmed.'}
         </p>
-        <div className="flex items-center gap-2 p-3 bg-[#f0f6ff] rounded-lg border border-[#152d5a]/10 text-sm text-[#152d5a]">
-          <span className="material-symbols-outlined text-[#1a4fd6] text-[18px]">pending_actions</span>
-          Awaiting admin review — no further action needed
-        </div>
+        <BankTransferWaitNote autoConfirm={autoConfirm} subject="booking payment" />
         <p className="text-[10px] text-[#4b6390] mt-3 leading-relaxed">
           Invoice reference: <span className="font-mono text-[#152d5a]">{invoice.invoice_number}</span>
         </p>

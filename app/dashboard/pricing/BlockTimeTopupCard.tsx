@@ -1,5 +1,7 @@
 'use client'
 
+import { AUTO_CONFIRM_ETA } from '@/components/customer/BankTransferWaitNote'
+
 import { useCallback, useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { createBlockTimeTopupIntent } from '@/app/actions/payment'
@@ -229,8 +231,17 @@ export default function BlockTimeTopupCard({
               {submitted ? 'Receipt received — thank you.' : 'Top-up awaiting verification.'}
             </p>
             <p className="mt-0.5">
-              Your bank transfer for +{pendingReview.hours}h ({formatAud(pendingReview.amount)}) is being checked by the team.
-              The hours are added as soon as it is approved — you will get an email.
+              {bankState?.autoConfirm ? (
+                <>
+                  Your bank transfer for +{pendingReview.hours}h ({formatAud(pendingReview.amount)}) is added automatically as soon
+                  as it reaches our bank, usually within {AUTO_CONFIRM_ETA}. You will get an email. No further action needed.
+                </>
+              ) : (
+                <>
+                  Your bank transfer for +{pendingReview.hours}h ({formatAud(pendingReview.amount)}) is being checked by the team.
+                  The hours are added as soon as it is approved — you will get an email.
+                </>
+              )}
             </p>
           </div>
         </div>

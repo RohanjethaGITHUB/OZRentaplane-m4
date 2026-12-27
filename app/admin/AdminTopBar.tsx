@@ -157,7 +157,7 @@ export default function AdminTopBar({ pendingCount }: Props) {
         <Link
           href="/admin/settings"
           className="relative text-slate-400 hover:text-blue-100 transition-colors flex items-center justify-center p-1 rounded-full hover:bg-white/5"
-          title="Settings"
+          title="Xero settings"
         >
           <span className="material-symbols-outlined" style={{ fontVariationSettings: "'wght' 300" }}>
             settings

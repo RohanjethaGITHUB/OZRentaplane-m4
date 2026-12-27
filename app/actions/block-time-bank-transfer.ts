@@ -25,6 +25,7 @@ import {
 } from '@/lib/email/templates/block-time-bank-transfer'
 import { emitBlockTimeUpdated, emitOpsChanged, emitPaymentUpdated } from '@/lib/realtime/emit'
 import { markXeroLinkManuallyApproved, notifyXeroPayableChanged, registerXeroInvoiceForSubmission } from '@/lib/xero/hooks'
+import { isXeroAutoConfirmOn } from '@/lib/xero/sync'
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'devjamaviation@gmail.com'
 const VALID_RECEIPT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
@@ -523,6 +524,8 @@ export async function getBlockTimeTopupBankTransferState(purchaseId: string) {
       accountNumber: PAYMENT_CONFIG.BANK_ACCOUNT_NUMBER,
     },
     suggestedReference: await blockTimeTopupReferenceFor(admin, purchaseId, nameRow?.full_name),
+    // Wording only: a submitted top-up is confirmed automatically once paid in Xero.
+    autoConfirm: latest?.status === 'pending_review' ? await isXeroAutoConfirmOn(admin) : false,
     latest: latest
       ? {
           status: latest.status as string,

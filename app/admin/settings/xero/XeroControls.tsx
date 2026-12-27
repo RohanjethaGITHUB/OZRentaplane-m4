@@ -10,6 +10,9 @@ import {
   syncXeroNow,
   type XeroSettingsInput,
 } from '@/app/actions/xero'
+import InfoTip from '@/components/ui/InfoTip'
+import Toggle from '@/components/ui/Toggle'
+import { AUTO_CONFIRM_ETA } from '@/components/customer/BankTransferWaitNote'
 
 const btn =
   'inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
@@ -47,12 +50,10 @@ export function ConnectionButtons({ connected, configured }: { connected: boolea
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      {configured ? (
+      {configured && (
         <a href="/api/xero/connect" className={`${btn} bg-[#13B5EA] text-white hover:bg-[#0fa3d4]`}>
           {connected ? 'Reconnect Xero' : 'Connect to Xero'}
         </a>
-      ) : (
-        <span className="text-sm text-amber-700">Add XERO_CLIENT_ID and XERO_CLIENT_SECRET first.</span>
       )}
       {connected && (
         <>
@@ -66,8 +67,8 @@ export function ConnectionButtons({ connected, configured }: { connected: boolea
                   const stats = await syncXeroNow()
                   setMessage(
                     stats.skipped
-                      ? 'Integration is switched off; nothing synced.'
-                      : `Checked ${stats.checked ?? 0} invoice(s), auto-approved ${stats.auto_approved ?? 0}, flagged ${stats.needs_review ?? 0}, errors ${stats.errors ?? 0}.`,
+                      ? 'Xero invoices are switched off, so nothing was checked.'
+                      : `Checked ${stats.checked ?? 0} invoice(s): ${stats.auto_approved ?? 0} confirmed, ${stats.needs_review ?? 0} need review, ${stats.errors ?? 0} problem(s).`,
                   )
                   router.refresh()
                 } catch (e) {
@@ -83,7 +84,7 @@ export function ConnectionButtons({ connected, configured }: { connected: boolea
             type="button"
             disabled={pending}
             onClick={() => {
-              if (!confirm('Disconnect Xero? Auto-approval stops; manual approval keeps working.')) return
+              if (!confirm('Disconnect Xero? Payments stop being confirmed automatically. Admins can still approve them by hand.')) return
               start(async () => {
                 try {
                   await disconnectXeroAction()
@@ -112,7 +113,7 @@ export function SettingsForm({ initial, connected }: { initial: XeroSettingsInpu
   const set = <K extends keyof XeroSettingsInput>(key: K, value: XeroSettingsInput[K]) => setForm((f) => ({ ...f, [key]: value }))
 
   const input = 'w-full rounded-md border border-slate-200 px-3 py-2 text-sm text-[#0C2340] focus:outline-none focus:ring-2 focus:ring-[#13B5EA]/40'
-  const label = 'block text-xs font-semibold uppercase tracking-wide text-[#3d5a80] mb-1'
+  const label = 'block text-xs font-semibold uppercase leading-snug tracking-wide text-[#3d5a80] mb-1.5'
 
   return (
     <form
@@ -131,52 +132,135 @@ export function SettingsForm({ initial, connected }: { initial: XeroSettingsInpu
       }}
       className="space-y-6"
     >
-      <div className="space-y-3">
-        <label className="flex items-start gap-3">
-          <input
-            type="checkbox"
-            className="mt-1 h-4 w-4"
+      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+        <div className="flex items-start justify-between gap-3 p-4 sm:gap-6 sm:px-5">
+          <div>
+            <p className="text-sm font-semibold leading-snug text-[#0C2340]">
+              Create Xero invoices for bank transfers
+              <InfoTip title="Create Xero invoices">
+                <span className="block">
+                  When a customer uploads their bank transfer receipt, the website creates a matching invoice in Xero
+                  with the customer&apos;s name, amount and payment reference.
+                </span>
+                <span className="block">
+                  Your accountant then matches the bank payment to that invoice in Xero, and the website sees it.
+                </span>
+                <span className="block">
+                  <strong>Off:</strong> nothing is sent to Xero. Admins check and approve bank transfers by hand, as before.
+                </span>
+              </InfoTip>
+            </p>
+            <p className="mt-0.5 text-sm text-[#3d5a80]">
+              {form.enabled ? 'On: new bank transfer receipts go to Xero.' : 'Off: nothing is sent to Xero.'}
+            </p>
+            {!connected && !form.enabled && <p className="mt-1 text-xs text-amber-700">Connect Xero first.</p>}
+          </div>
+          <Toggle
+            label="Create Xero invoices for bank transfers"
             checked={form.enabled}
             disabled={!connected && !form.enabled}
-            onChange={(e) => set('enabled', e.target.checked)}
+            onChange={(v) => set('enabled', v)}
           />
-          <span>
-            <span className="block text-sm font-semibold text-[#0C2340]">Send bank transfers to Xero</span>
-            <span className="block text-sm text-[#3d5a80]">
-              When a customer uploads a receipt, a matching invoice is created in Xero. Off = nothing is sent to Xero
-              (everything works as before).
-            </span>
-          </span>
-        </label>
-        <label className="flex items-start gap-3">
-          <input type="checkbox" className="mt-1 h-4 w-4" checked={form.autoApprove} onChange={(e) => set('autoApprove', e.target.checked)} />
-          <span>
-            <span className="block text-sm font-semibold text-[#0C2340]">Approve automatically when Xero shows it paid</span>
-            <span className="block text-sm text-[#3d5a80]">
-              Only when the full, exact amount is reconciled in Xero and the customer has uploaded a receipt. Off = it is
-              marked &quot;Paid in Xero&quot; for you to approve. Manual approval always works either way.
-            </span>
-          </span>
-        </label>
+        </div>
+
+        <div className="flex items-start justify-between gap-3 p-4 sm:gap-6 sm:px-5">
+          <div>
+            <p className="text-sm font-semibold leading-snug text-[#0C2340]">
+              Confirm payments automatically
+              <InfoTip title="Confirm payments automatically">
+                <span className="block">
+                  When the money is matched in Xero, the website confirms the booking or block time package for you, the
+                  same as an admin clicking approve.
+                </span>
+                <span className="block">
+                  It only does this when the <strong>full, exact amount</strong> is paid and the customer has uploaded a
+                  receipt. Part payments, overpayments or changed amounts are sent to admins to review, by email.
+                </span>
+                <span className="block">
+                  <strong>Off:</strong> paid invoices show as &quot;Paid, needs admin&quot; and an admin approves them.
+                  Admins can always approve by hand either way. Nothing is ever refunded automatically.
+                </span>
+              </InfoTip>
+            </p>
+            <p className="mt-0.5 text-sm text-[#3d5a80]">
+              {form.autoApprove
+                ? 'On: fully paid bank transfers are confirmed without an admin.'
+                : 'Off: an admin approves each payment.'}
+            </p>
+            {form.autoApprove && (
+              <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs leading-relaxed text-[#0C2340]">
+                <span className="material-symbols-outlined mt-px shrink-0 text-[16px] text-[#0b8cc0]">schedule</span>
+                <span>
+                  <strong>How long it takes:</strong> usually within {AUTO_CONFIRM_ETA} of the customer paying. The money
+                  reaches the bank (minutes with PayID/Osko, otherwise the same or next business day), your accountant matches
+                  it in Xero, and the website confirms it within seconds of that match. If the accountant matches payments
+                  less often, it takes longer. Customers are told the same timing when they upload their receipt.
+                </span>
+              </div>
+            )}
+          </div>
+          <Toggle label="Confirm payments automatically" checked={form.autoApprove} onChange={(v) => set('autoApprove', v)} />
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
         <div>
-          <label className={label}>Income account code</label>
+          <label className={label}>
+            Xero sales account
+            <InfoTip title="Xero sales account">
+              <span className="block">The account in Xero where these sales are recorded.</span>
+              <span className="block">
+                <strong>200</strong> is &quot;Rental Income&quot; in JAM Aviation&apos;s Xero.
+              </span>
+              <span className="block">
+                Only change this if your accountant asks. If the code doesn&apos;t exist in Xero, invoices can&apos;t be
+                created and show &quot;Not sent&quot; below.
+              </span>
+            </InfoTip>
+          </label>
           <input className={input} value={form.accountCode} onChange={(e) => set('accountCode', e.target.value)} />
-          <p className="mt-1 text-xs text-slate-500">JAM Aviation: 200 (Rental Income)</p>
+          <p className="mt-1 text-xs text-slate-500">200 = Rental Income</p>
         </div>
         <div>
-          <label className={label}>Tax type</label>
+          <label className={label}>
+            GST code
+            <InfoTip title="GST code">
+              <span className="block">How GST is shown on the Xero invoice.</span>
+              <span className="block">
+                <strong>OUTPUT</strong> = &quot;GST on Income&quot; (10%). Customer prices already include GST, so Xero
+                only splits the GST out of the total. It doesn&apos;t add anything.
+              </span>
+              <span className="block">Only change this if your accountant asks.</span>
+            </InfoTip>
+          </label>
           <input className={input} value={form.taxType} onChange={(e) => set('taxType', e.target.value)} />
           <p className="mt-1 text-xs text-slate-500">OUTPUT = GST on Income</p>
         </div>
         <div>
-          <label className={label}>Invoice due after (days)</label>
+          <label className={label}>
+            Invoice due in (days)
+            <InfoTip title="Invoice due in">
+              <span className="block">The due date put on the Xero invoice, counted from the day the receipt is uploaded.</span>
+              <span className="block">
+                It only affects when Xero shows the invoice as overdue. The website doesn&apos;t cancel anything.
+              </span>
+            </InfoTip>
+          </label>
           <input type="number" min={0} max={60} className={input} value={form.invoiceDueDays} onChange={(e) => set('invoiceDueDays', Number(e.target.value))} />
         </div>
         <div>
-          <label className={label}>Alert if approved but unpaid after (business days)</label>
+          <label className={label}>
+            Unpaid reminder after (business days)
+            <InfoTip title="Unpaid reminder">
+              <span className="block">
+                If an admin approves a payment before the money shows as paid in Xero, the website keeps checking.
+              </span>
+              <span className="block">
+                If it&apos;s still unpaid (or short) in Xero after this many business days, the admins get an email so
+                they can follow up.
+              </span>
+            </InfoTip>
+          </label>
           <input
             type="number"
             min={1}
@@ -186,14 +270,23 @@ export function SettingsForm({ initial, connected }: { initial: XeroSettingsInpu
             onChange={(e) => set('unpaidAlertBusinessDays', Number(e.target.value))}
           />
         </div>
-        <div className="sm:col-span-2">
-          <label className={label}>Extra alert email (optional)</label>
-          <input type="email" className={input} value={form.alertEmail} placeholder="Alerts always go to the admin emails; add one more here" onChange={(e) => set('alertEmail', e.target.value)} />
+        <div className="sm:col-span-2 lg:col-span-2">
+          <label className={label}>
+            Extra email for alerts (optional)
+            <InfoTip title="Extra email for alerts">
+              <span className="block">
+                Emails about payments that need a person (part payments, overpayments, unpaid reminders, problems) always go
+                to the admin emails.
+              </span>
+              <span className="block">Add one more address here if someone else should get them too, such as the accountant.</span>
+            </InfoTip>
+          </label>
+          <input type="email" className={input} value={form.alertEmail} placeholder="e.g. accounts@yourcompany.com" onChange={(e) => set('alertEmail', e.target.value)} />
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        <button type="submit" disabled={pending} className={`${btn} bg-[#0C2340] text-white hover:bg-[#15335c]`}>
+      <div className="flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center">
+        <button type="submit" disabled={pending} className={`${btn} w-full bg-[#0C2340] text-white hover:bg-[#15335c] sm:w-auto`}>
           {pending ? 'Saving…' : 'Save settings'}
         </button>
         {message && <span className={`text-sm ${message.ok ? 'text-emerald-700' : 'text-red-700'}`}>{message.text}</span>}

@@ -6,7 +6,7 @@ import { disconnectXero } from '@/lib/xero/client'
 import { currentAdminId } from '@/lib/xero/require-admin'
 import { processLink, runXeroSync } from '@/lib/xero/sync'
 
-const PAGE = '/admin/settings/xero'
+const PAGE = '/admin/settings'
 
 async function requireAdminId(): Promise<string> {
   const id = await currentAdminId()

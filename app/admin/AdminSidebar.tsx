@@ -96,9 +96,9 @@ const NAV_GROUPS: NavGroupType[] = [
     badgeKey: 'messagesUnread',
   },
   {
-    title: 'Settings',
+    title: 'Xero Settings',
     href: '/admin/settings',
-    icon: 'settings',
+    icon: 'payments',
   },
 ]
 
@@ -125,7 +125,7 @@ const NAV_SECTIONS: NavSectionType[] = [
   },
   {
     title: 'Admin',
-    groups: pickGroups('Messages', 'Settings'),
+    groups: pickGroups('Messages', 'Xero Settings'),
   },
 ]
 

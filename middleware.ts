@@ -56,7 +56,7 @@ export async function middleware(request: NextRequest) {
   // The Xero connection has its own OAuth callback (?code=) and its settings page
   // shows connection errors (?error=); neither is a Supabase login.
   const isXeroOAuthPath =
-    pathname.startsWith('/api/xero/') || pathname === '/admin/settings/xero'
+    pathname.startsWith('/api/xero/') || pathname === '/admin/settings' || pathname === '/admin/settings/xero'
   // /auth/callback sends failures to /login?error=…, and the login page shows that
   // message; forwarding it back to /auth/callback would loop forever.
   const isLoginErrorDisplay = pathname === '/login' && !hasAuthCode

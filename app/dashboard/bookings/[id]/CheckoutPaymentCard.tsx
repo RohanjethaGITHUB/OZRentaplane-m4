@@ -1,5 +1,6 @@
 "use client"
 
+import BankTransferWaitNote from '@/components/customer/BankTransferWaitNote'
 import { useState } from "react"
 import { createCheckoutPaymentSession, submitBankTransferProof } from "@/app/actions/payment"
 import { getCheckoutPaymentDisplayState } from "@/lib/checkout-payment-state"
@@ -14,6 +15,8 @@ function money(cents: number) {
 }
 
 type Props = {
+  /** Xero is set to confirm paid bank transfers automatically */
+  autoConfirm?: boolean
   bookingId: string
   checkoutInvoice?: {
     id: string
@@ -61,6 +64,7 @@ export default function CheckoutPaymentCard({
   landingCharges = [],
   bankTransferSubmission,
   bankDetails,
+  autoConfirm = false,
 }: Props) {
   const [method, setMethod] = useState<"stripe" | "bank_transfer">(ONLINE_PAYMENTS_ENABLED ? "stripe" : "bank_transfer")
   const [uploading, setUploading] = useState(false)
@@ -176,12 +180,11 @@ export default function CheckoutPaymentCard({
           <h3 className="text-xs font-bold uppercase tracking-widest text-[#1a4fd6]">Awaiting Payment Confirmation</h3>
         </div>
         <p className="text-xs sm:text-sm text-[#4b6390] leading-relaxed mb-4">
-          Your bank transfer details have been submitted. An admin will verify the payment before your checkout result is finalised.
+          {autoConfirm
+            ? 'Your bank transfer details have been submitted.'
+            : 'Your bank transfer details have been submitted. An admin will verify the payment before your checkout result is finalised.'}
         </p>
-        <div className="flex items-center gap-2 p-3 bg-[#f0f6ff] rounded-lg border border-[#152d5a]/10 text-xs sm:text-sm text-[#152d5a]">
-          <span className="material-symbols-outlined text-[#1a4fd6] text-[18px] shrink-0">pending_actions</span>
-          <span>Awaiting admin review — no further action needed</span>
-        </div>
+        <BankTransferWaitNote autoConfirm={autoConfirm} subject="checkout payment" />
         <p className="text-[11px] text-[#4b6390] mt-3 leading-relaxed">
           Invoice reference: <span className="font-mono text-[#152d5a] font-semibold break-all">{checkoutInvoice.invoice_number}</span>
         </p>
