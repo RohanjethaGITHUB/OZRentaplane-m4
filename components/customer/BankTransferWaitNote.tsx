@@ -5,8 +5,9 @@
  * the payment is confirmed as soon as it reaches the bank and is matched in
  * Xero, with no admin step. Otherwise the existing "an admin will check" text.
  *
- * AUTO_CONFIRM_ETA is how long that usually takes end to end (bank transfer
- * arriving + the accountant matching it in Xero). Change it here only.
+ * AUTO_CONFIRM_ETA is how long that usually takes end to end (the payment
+ * coming into Xero through the bank feed, where automatic reconciliation
+ * matches it to the invoice). Change it here only.
  */
 export const AUTO_CONFIRM_ETA = '1 business day'
 

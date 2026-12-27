@@ -143,7 +143,7 @@ export function SettingsForm({ initial, connected }: { initial: XeroSettingsInpu
                   with the customer&apos;s name, amount and payment reference.
                 </span>
                 <span className="block">
-                  Your accountant then matches the bank payment to that invoice in Xero, and the website sees it.
+                  When the payment arrives, Xero matches it to that invoice automatically, and the website sees it.
                 </span>
                 <span className="block">
                   <strong>Off:</strong> nothing is sent to Xero. Admins check and approve bank transfers by hand, as before.
@@ -191,10 +191,12 @@ export function SettingsForm({ initial, connected }: { initial: XeroSettingsInpu
               <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs leading-relaxed text-[#0C2340]">
                 <span className="material-symbols-outlined mt-px shrink-0 text-[16px] text-[#0b8cc0]">schedule</span>
                 <span>
-                  <strong>How long it takes:</strong> usually within {AUTO_CONFIRM_ETA} of the customer paying. The money
-                  reaches the bank (minutes with PayID/Osko, otherwise the same or next business day), your accountant matches
-                  it in Xero, and the website confirms it within seconds of that match. If the accountant matches payments
-                  less often, it takes longer. Customers are told the same timing when they upload their receipt.
+                  <strong>How long it takes:</strong> usually within {AUTO_CONFIRM_ETA} of the customer paying. The payment
+                  comes into Xero through the bank feed, Xero matches it to the invoice automatically, and the website
+                  confirms it within seconds. No one needs to do anything. If Xero can&apos;t match it by itself (for example
+                  the customer paid a different amount or left out the reference), it waits for someone to match it in Xero
+                  and the admins are emailed if it needs a check. Customers are told the same timing when they upload their
+                  receipt.
                 </span>
               </div>
             )}
