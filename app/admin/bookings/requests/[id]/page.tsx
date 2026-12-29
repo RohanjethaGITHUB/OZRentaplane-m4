@@ -31,7 +31,7 @@ import AdminRejectDocsPanel from './AdminRejectDocsPanel'
 import AdminCancelBookingButton from './AdminCancelBookingButton'
 import AdminCloseBookingButton from './AdminCloseBookingButton'
 import AdminRescheduleBookingButton from './AdminRescheduleBookingButton'
-import { RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
+import { ADMIN_CHANGEABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 import { deriveBookingLifecycleStage } from '@/lib/booking/booking-lifecycle-stage'
 import { isStandardBookingInvoicePaid } from '@/lib/booking/standard-booking-payment-state'
 import { getCheckoutPaymentDisplayState } from '@/lib/checkout-payment-state'
@@ -999,7 +999,7 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
   // Admin can move a rental at any time, including after its slot has passed,
   // until flight readings are submitted.
   const canAdminRescheduleRental =
-    bookingType === 'standard' && !flightRecordRow && RESCHEDULABLE_RENTAL_STATUSES.includes(booking.status)
+    bookingType === 'standard' && !flightRecordRow && ADMIN_CHANGEABLE_RENTAL_STATUSES.includes(booking.status)
 
   const isFinalStatus =
     ['cancelled', 'completed', 'no_show'].includes(booking.status) ||

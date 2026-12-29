@@ -2,10 +2,11 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import type { ReactNode } from 'react'
+import type { ReactNode, SyntheticEvent } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Mail, Phone } from 'lucide-react'
 import { AdminStatusBadge } from './components/AdminUi'
+import QueueQuickActions from './QueueQuickActions'
 import type { ActionItem } from './page'
 
 type WorkflowFilter = 'all' | 'checkout' | 'rental' | 'document_review'
@@ -141,6 +142,13 @@ function MetadataBlock({
   )
 }
 
+// Dialogs opened from a card are rendered elsewhere on the page, but React still
+// passes their clicks and key presses up to the card. Only the card itself may open the booking.
+function isFromQuickActions(event: SyntheticEvent<HTMLElement>) {
+  const target = event.target as Element
+  return !event.currentTarget.contains(target) || Boolean(target.closest('[data-quick-actions]'))
+}
+
 function QueueActionRow({ item }: { item: ActionItem }) {
   const router = useRouter()
   const customerLabel = item.customerLabel || 'Customer'
@@ -149,8 +157,11 @@ function QueueActionRow({ item }: { item: ActionItem }) {
     <article
       role="button"
       tabIndex={0}
-      onClick={() => router.push(item.href)}
+      onClick={(e) => {
+        if (!isFromQuickActions(e)) router.push(item.href)
+      }}
       onKeyDown={(e) => {
+        if (isFromQuickActions(e)) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           router.push(item.href)
@@ -255,9 +266,9 @@ function QueueActionRow({ item }: { item: ActionItem }) {
           </div>
 
           {/* Action Button CTA */}
-          <div className="flex items-center justify-center lg:justify-end pt-2 lg:pt-0 w-full lg:w-auto">
+          <div className="mx-auto flex w-full max-w-[320px] flex-col gap-2 pt-2 lg:mx-0 lg:w-[216px] lg:pt-0">
             <span
-              className={`inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-1.5 sm:px-3.5 text-[13px] sm:text-[12.5px] font-semibold shadow-sm transition-all group-hover:scale-[1.02] group-active:scale-[0.98] ${
+              className={`flex min-h-9 w-full items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] sm:text-[12.5px] font-semibold shadow-sm transition-all group-hover:scale-[1.02] group-active:scale-[0.98] ${
                 item.actionTone === 'amber'
                   ? 'border border-amber-300/90 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:border-amber-400 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200'
                   : item.actionTone === 'success'
@@ -268,8 +279,15 @@ function QueueActionRow({ item }: { item: ActionItem }) {
               }`}
             >
               <span>{item.nextStep}</span>
-              <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+              <span className="material-symbols-outlined !text-[16px]">arrow_forward</span>
             </span>
+            {item.quickActions && (
+              <QueueQuickActions
+                data={item.quickActions}
+                customerName={customerLabel}
+                customerEmail={item.customerEmail}
+              />
+            )}
           </div>
         </div>
       </div>

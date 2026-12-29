@@ -7,7 +7,8 @@ import {
   getCachedAdminShellBadges,
 } from '@/lib/admin/operational-counts'
 import { ActionQueueSection } from './ActionQueueSection'
-import { RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
+import type { QueueQuickActionData } from './QueueQuickActions'
+import { ADMIN_CHANGEABLE_RENTAL_STATUSES, RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 import { createPerfLogger } from '@/lib/perf/timing'
 import { formatDateFromISO, formatTime12hFromISO } from '@/lib/formatDateTime'
 
@@ -30,6 +31,7 @@ type ProfileRow = {
   email: string | null
   phone_country_code?: string | null
   phone_number?: string | null
+  has_night_vfr_rating?: boolean | null
 }
 
 type AircraftRow = {
@@ -87,6 +89,9 @@ type CancelRequestRow = {
   created_at: string
   customer_message?: string | null
   customer_note?: string | null
+  admin_note?: string | null
+  requested_scheduled_start?: string | null
+  requested_scheduled_end?: string | null
   bookings: BookingRow | BookingRow[] | null
 }
 
@@ -130,6 +135,7 @@ export type ActionItem = {
   aggregateOnly?: boolean
   issueLabel?: string | null
   sortHint?: number | null
+  quickActions?: QueueQuickActionData | null
 }
 
 type UserDocumentRow = {
@@ -177,6 +183,54 @@ function fullCustomerName(profile: ProfileRow | null, fallback: string | null) {
 
 function bookingReference(booking: BookingRow) {
   return booking.booking_reference ?? booking.id.slice(0, 8).toUpperCase()
+}
+
+const CHANGEABLE_CHECKOUT_STATUSES = ['checkout_requested', 'checkout_confirmed']
+
+/**
+ * Reschedule and cancel for the card, under the same rules as the booking page:
+ * only until the flight has been flown and its readings submitted.
+ */
+function getQuickActions(
+  booking: BookingRow,
+  profile: ProfileRow | null,
+  changeRequest?: CancelRequestRow,
+): QueueQuickActionData | null {
+  const aircraft = firstItem(booking.aircraft)
+  if (!booking.scheduled_start || !booking.scheduled_end || !aircraft) return null
+  if ((booking.flight_records ?? []).length > 0) return null
+
+  const isCheckout = booking.booking_type === 'checkout'
+  const changeableStatuses = isCheckout ? CHANGEABLE_CHECKOUT_STATUSES : ADMIN_CHANGEABLE_RENTAL_STATUSES
+  if (!changeableStatuses.includes(booking.status)) return null
+
+  const isAdminProposal = changeRequest?.admin_note === 'admin_proposed'
+  const request =
+    changeRequest && !isAdminProposal && changeRequest.requested_scheduled_start && changeRequest.requested_scheduled_end
+      ? {
+          id: changeRequest.id,
+          start: changeRequest.requested_scheduled_start,
+          end: changeRequest.requested_scheduled_end,
+          note: changeRequest.customer_note ?? null,
+        }
+      : null
+
+  return {
+    bookingId: booking.id,
+    isCheckout,
+    status: booking.status,
+    scheduledStart: booking.scheduled_start,
+    scheduledEnd: booking.scheduled_end,
+    aircraftId: aircraft.id,
+    aircraftRegistration: aircraft.registration,
+    hasNightVfrRating: profile?.has_night_vfr_rating ?? null,
+    // A customer's own request is approved or rejected instead.
+    canReschedule: !request,
+    // Cancelling a checkout does not close its waiting time request.
+    canCancel: !(isCheckout && changeRequest),
+    hasPendingAdminProposal: isAdminProposal,
+    request,
+  }
 }
 
 function getWorkflowLabel(workflow: WorkflowFilter) {
@@ -420,7 +474,7 @@ export default async function AdminActionsPage({
       .order('updated_at', { ascending: false })),
     safeQuery('checkout reschedule rows', supabase
       .from('checkout_change_requests')
-      .select('id, checkout_request_id, status, created_at, customer_note, admin_note, bookings ( id, booking_reference, booking_type, status, scheduled_start, scheduled_end, created_at, updated_at, booking_owner_user_id, pic_name, aircraft ( id, registration ) )')
+      .select('id, checkout_request_id, status, created_at, customer_note, admin_note, requested_scheduled_start, requested_scheduled_end, bookings ( id, booking_reference, booking_type, status, scheduled_start, scheduled_end, created_at, updated_at, booking_owner_user_id, pic_name, aircraft ( id, registration ) )')
       .eq('request_type', 'reschedule')
       .eq('status', 'pending')
       .order('created_at', { ascending: false })),
@@ -520,7 +574,7 @@ export default async function AdminActionsPage({
       ownerUserIds.size
         ? safeQuery(
             'owner profiles',
-            supabase.from('profiles').select('id, first_name, last_name, full_name, email, phone_country_code, phone_number').in('id', Array.from(ownerUserIds)),
+            supabase.from('profiles').select('id, first_name, last_name, full_name, email, phone_country_code, phone_number, has_night_vfr_rating').in('id', Array.from(ownerUserIds)),
           )
         : Promise.resolve({ data: [] as Array<ProfileRow & { id: string }> }),
       documentReviewUserIds.length
@@ -759,6 +813,7 @@ export default async function AdminActionsPage({
         receivedAt: row.created_at,
         nextStep: isAdminProposed ? 'View checkout' : 'Approve or reject',
         href: `/admin/bookings/requests/${booking.id}`,
+        quickActions: getQuickActions(booking, profile, row),
       } satisfies ActionItem
     })
     .filter(Boolean) as ActionItem[]
@@ -792,6 +847,7 @@ export default async function AdminActionsPage({
       receivedAt: booking.created_at,
       nextStep: 'Review and confirm',
       href: `/admin/bookings/requests/${booking.id}`,
+      quickActions: getQuickActions(booking, profile),
     } satisfies ActionItem
   })
 
@@ -821,6 +877,7 @@ export default async function AdminActionsPage({
         receivedAt: booking.updated_at || booking.created_at,
         nextStep: 'Manage checkout',
         href: `/admin/bookings/requests/${booking.id}`,
+        quickActions: getQuickActions(booking, profile),
       } satisfies ActionItem
     })
 
@@ -992,6 +1049,7 @@ export default async function AdminActionsPage({
       receivedAt: booking.updated_at || booking.created_at,
       nextStep: 'Manage booking',
       href: `/admin/bookings/requests/${booking.id}`,
+      quickActions: getQuickActions(booking, profile),
     } satisfies ActionItem
   })
 
@@ -1022,6 +1080,7 @@ export default async function AdminActionsPage({
       nextStep: 'Submit flight record',
       actionTone: 'amber' as const,
       href: `/admin/bookings/requests/${booking.id}`,
+      quickActions: getQuickActions(booking, profile),
     } satisfies ActionItem
   })
 

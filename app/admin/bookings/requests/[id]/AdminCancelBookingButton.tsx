@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import ModalPortal from '@/components/ModalPortal'
+import { cancelCheckoutBooking } from '@/app/actions/admin-booking'
 import { cancelBookingByAdmin } from './actions'
 
 type Props = {
@@ -14,6 +15,9 @@ type Props = {
   timeRangeLabel: string
   durationLabel?: string | null
   isMultiDay?: boolean
+  isCheckout?: boolean
+  label?: string
+  className?: string
 }
 
 export default function AdminCancelBookingButton({
@@ -25,6 +29,9 @@ export default function AdminCancelBookingButton({
   timeRangeLabel,
   durationLabel,
   isMultiDay,
+  isCheckout = false,
+  label = 'Cancel Flight',
+  className,
 }: Props) {
   const router = useRouter()
   const [isOpen, setIsOpen] = useState(false)
@@ -53,7 +60,7 @@ export default function AdminCancelBookingButton({
 
     startTransition(async () => {
       try {
-        await cancelBookingByAdmin(bookingId, trimmed)
+        await (isCheckout ? cancelCheckoutBooking : cancelBookingByAdmin)(bookingId, trimmed)
         setIsOpen(false)
         router.refresh()
       } catch (err: any) {
@@ -67,10 +74,13 @@ export default function AdminCancelBookingButton({
       <button
         type="button"
         onClick={handleOpen}
-        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-white hover:bg-rose-50 border border-rose-300 text-rose-600 hover:text-rose-700 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors shadow-xs"
+        className={
+          className ??
+          'inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-white hover:bg-rose-50 border border-rose-300 text-rose-600 hover:text-rose-700 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors shadow-xs'
+        }
       >
         <span className="material-symbols-outlined text-[16px]">cancel</span>
-        Cancel Flight
+        {label}
       </button>
 
       {isOpen && (
@@ -84,7 +94,7 @@ export default function AdminCancelBookingButton({
                     <span className="material-symbols-outlined text-[20px]">cancel</span>
                   </div>
                   <div>
-                    <h3 className="text-base font-bold text-[#152d5a]">Cancel Flight Booking</h3>
+                    <h3 className="text-base font-bold text-[#152d5a]">{isCheckout ? 'Cancel Checkout Booking' : 'Cancel Flight Booking'}</h3>
                     <p className="text-xs text-[#4b6390]">Admin cancellation & customer notification</p>
                   </div>
                 </div>
@@ -134,7 +144,7 @@ export default function AdminCancelBookingButton({
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-[#152d5a]">
                       Reason for cancellation <span className="text-rose-600">*</span>
                     </label>
-                    <span className="text-[10px] text-[#64748b]">Sent to chat & email</span>
+                    <span className="text-[10px] text-[#64748b]">{isCheckout ? 'Sent by email' : 'Sent to chat & email'}</span>
                   </div>
                   <textarea
                     rows={3}
@@ -148,7 +158,7 @@ export default function AdminCancelBookingButton({
                     className="w-full px-4 py-3 bg-white border border-[#152d5a]/20 focus:border-[#1a4fd6] focus:outline-none focus:ring-2 focus:ring-[#1a4fd6]/20 rounded-xl text-[#152d5a] text-sm placeholder:text-[#94a3b8] transition-colors resize-none leading-relaxed"
                   />
                   <p className="text-[11px] text-[#64748b] mt-1">
-                    This message will be sent to the customer&apos;s chat and email, and logged in the booking status history.
+                    This message will be sent to the customer&apos;s {isCheckout ? 'email' : 'chat and email'}, and logged in the booking status history.
                   </p>
                 </div>
 
@@ -168,7 +178,7 @@ export default function AdminCancelBookingButton({
                   disabled={isPending}
                   className="px-4 py-2 text-sm font-semibold text-[#4b6390] hover:text-[#152d5a] border border-[#152d5a]/20 hover:border-[#152d5a]/40 rounded-xl transition-colors disabled:opacity-50"
                 >
-                  Keep flight
+                  {isCheckout ? 'Keep checkout' : 'Keep flight'}
                 </button>
                 <button
                   type="button"
