@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { approveCheckoutReschedule, rejectCheckoutReschedule } from '@/app/actions/checkout'
+import { approveRentalReschedule, rejectRentalReschedule } from '@/app/actions/rental-reschedule'
 import { LoadingButtonContent } from '@/components/ui/Spinner'
 
 function formatSydney(iso: string) {
@@ -19,6 +20,7 @@ function formatSydney(iso: string) {
 
 export default function RescheduleActionButtons({
   changeRequestId,
+  isRental = false,
   tone = 'dark',
   layout = 'inline',
   currentStart,
@@ -27,6 +29,7 @@ export default function RescheduleActionButtons({
   requestedEnd,
 }: {
   changeRequestId: string
+  isRental?: boolean
   tone?: 'dark' | 'light'
   layout?: 'inline' | 'footer'
   currentStart?: string | null
@@ -39,6 +42,7 @@ export default function RescheduleActionButtons({
   const [success, setSuccess] = useState<string | null>(null)
   const [confirmApprove, setConfirmApprove] = useState(false)
   const [confirmReject, setConfirmReject] = useState(false)
+  const [rejectNote, setRejectNote] = useState('')
   const [isPending, startTransition] = useTransition()
 
   function onApprove() {
@@ -46,7 +50,12 @@ export default function RescheduleActionButtons({
     setSuccess(null)
     startTransition(async () => {
       try {
-        await approveCheckoutReschedule(changeRequestId)
+        if (isRental) {
+          const result = await approveRentalReschedule(changeRequestId)
+          if (!result.ok) throw new Error(result.error)
+        } else {
+          await approveCheckoutReschedule(changeRequestId)
+        }
         setSuccess('Reschedule request approved.')
         setConfirmApprove(false)
         router.refresh()
@@ -63,7 +72,12 @@ export default function RescheduleActionButtons({
     setSuccess(null)
     startTransition(async () => {
       try {
-        await rejectCheckoutReschedule(changeRequestId)
+        if (isRental) {
+          const result = await rejectRentalReschedule(changeRequestId, rejectNote)
+          if (!result.ok) throw new Error(result.error)
+        } else {
+          await rejectCheckoutReschedule(changeRequestId)
+        }
         setSuccess('Reschedule request rejected.')
         setConfirmReject(false)
         router.refresh()
@@ -105,9 +119,22 @@ export default function RescheduleActionButtons({
             <div className="px-5 py-5 space-y-4">
               <p className="text-sm text-slate-300">
                 {confirmApprove
-                  ? 'This will move the checkout booking to the requested slot if it is still available.'
-                  : 'This will keep the current checkout time unchanged and mark this request as rejected.'}
+                  ? `This will move the ${isRental ? 'flight' : 'checkout'} booking to the requested slot if it is still available.`
+                  : `This will keep the current ${isRental ? 'flight' : 'checkout'} time unchanged and mark this request as rejected.`}
               </p>
+              {isRental && confirmReject && (
+                <label className="block text-xs text-slate-300">
+                  Message to the customer (optional)
+                  <textarea
+                    rows={2}
+                    maxLength={1000}
+                    value={rejectNote}
+                    onChange={(e) => setRejectNote(e.target.value)}
+                    disabled={isPending}
+                    className="mt-1.5 w-full resize-none rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-sm text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+              )}
               {hasTimes && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">

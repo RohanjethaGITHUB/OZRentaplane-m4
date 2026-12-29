@@ -181,7 +181,7 @@ export async function createProxyBooking(formData: FormData): Promise<ProxyBooki
           aircraft.aircraft_type?.trim() ||
           aircraft.registration
 
-        notifyProxyBookingCreated({
+        await notifyProxyBookingCreated({
           bookingId,
           bookingType: bookingType === 'checkout' ? 'checkout' : 'standard',
           customerId,

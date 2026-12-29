@@ -1,6 +1,7 @@
 import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import { countAwaitingFlightRecords } from '@/lib/booking/flight-record-status'
+import { RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 
 export type AdminShellActionCounts = Record<string, number>
 
@@ -88,6 +89,7 @@ export async function fetchAdminShellBadges(
     { data: bookingPaymentRows },
     { count: checkoutManualReview },
     { count: checkoutReschedulePending },
+    { count: rentalReschedulePending },
     { count: checkoutCancelPending },
     { data: checkoutLifecycleCancelledRows },
     { count: cancellationPending },
@@ -108,7 +110,8 @@ export async function fetchAdminShellBadges(
     supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('booking_type', 'standard').eq('status', 'pending_post_flight_review'),
     supabase.from('bookings').select('id').eq('booking_type', 'standard').eq('status', 'payment_pending'),
     supabase.from('checkout_bank_transfer_submissions').select('id', { count: 'exact', head: true }).eq('status', 'pending_review'),
-    supabase.from('checkout_change_requests').select('id', { count: 'exact', head: true }).eq('request_type', 'reschedule').eq('status', 'pending'),
+    supabase.from('checkout_change_requests').select('id, bookings!inner(booking_type)', { count: 'exact', head: true }).eq('request_type', 'reschedule').eq('status', 'pending').eq('bookings.booking_type', 'checkout'),
+    supabase.from('checkout_change_requests').select('id, bookings!inner(booking_type, status)', { count: 'exact', head: true }).eq('request_type', 'reschedule').eq('status', 'pending').eq('bookings.booking_type', 'standard').in('bookings.status', RESCHEDULABLE_RENTAL_STATUSES),
     supabase.from('checkout_change_requests').select('id', { count: 'exact', head: true }).eq('request_type', 'cancel').eq('status', 'pending'),
     supabase.from('bookings').select('id').eq('booking_type', 'checkout').in('checkout_lifecycle_status', ['cancelled_by_customer', 'cancelled_by_admin']),
     supabase.from('booking_cancellation_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
@@ -186,6 +189,7 @@ export async function fetchAdminShellBadges(
     bookingPostFlightQueue +
     bookingPaymentsQueue +
     bookingCancellationsQueue +
+    (rentalReschedulePending ?? 0) +
     overageQueue
 
   const latestDocumentByUserType = new Map<string, { status: string }>()

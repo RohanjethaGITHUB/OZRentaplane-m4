@@ -17,10 +17,10 @@ import {
   notifyPostFlightClarificationRequested,
 } from '@/lib/booking/notifications'
 import {
-  enqueueCheckoutConfirmedEmail,
+  sendCheckoutConfirmedEmail,
   enqueueCheckoutRejectedEmails,
-  enqueueCustomerCheckoutTimeProposedEmail,
-  enqueueCheckoutCancelledByAdminEmail,
+  sendCustomerCheckoutTimeProposedEmail,
+  sendCheckoutCancelledByAdminEmail,
 } from '@/lib/email/outbox'
 import { sendEmail } from '@/lib/email/send-email'
 import { checkoutOutcomeEmail, checkoutPaymentRequiredEmail } from '@/lib/email/templates/checkout'
@@ -1864,7 +1864,7 @@ export async function confirmCheckoutBooking(
       ? `${cleanType} (${aircraft.registration})`
       : 'Cessna 172N (VH-KZG)'
 
-    await perf.time('checkout_approval', 'checkout_approval_email_enqueue', () => enqueueCheckoutConfirmedEmail({
+    await perf.time('checkout_approval', 'checkout_approval_email_enqueue', () => sendCheckoutConfirmedEmail({
       customerName: customerProfile.full_name ?? 'Pilot',
       customerEmail: customerProfile.email,
       bookingId,
@@ -2689,7 +2689,7 @@ export async function cancelCheckoutBooking(bookingId: string, reason: string): 
 
   if (customerProfile?.email) {
     try {
-      await enqueueCheckoutCancelledByAdminEmail({
+      await sendCheckoutCancelledByAdminEmail({
         bookingId,
         customerId: booking.booking_owner_user_id,
         customerName: customerProfile.full_name ?? 'Pilot',
@@ -2990,7 +2990,7 @@ export async function adminProposeCheckoutTime(
       `${customerProfile.first_name || ''} ${customerProfile.last_name || ''}`.trim() ||
       'Pilot'
 
-    void enqueueCustomerCheckoutTimeProposedEmail({
+    await sendCustomerCheckoutTimeProposedEmail({
       bookingId,
       customerId: booking.booking_owner_user_id,
       customerName: custName,
@@ -3595,7 +3595,7 @@ export async function adminApproveCancellationWaived(
     const prof  = Array.isArray(notifyData.profiles) ? notifyData.profiles[0] : notifyData.profiles
     const email = (prof as { email?: string | null } | null)?.email
     if (email) {
-      notifyBookingCancelled({
+      await notifyBookingCancelled({
         customerEmail: email,
         customerName:  (prof as { full_name?: string | null } | null)?.full_name ?? 'Pilot',
         ref:           notifyData.booking_reference ?? r.booking_id.slice(0, 8).toUpperCase(),
@@ -5549,7 +5549,7 @@ export async function adminApproveCancellationCharged(
     const prof  = Array.isArray(notifyData.profiles) ? notifyData.profiles[0] : notifyData.profiles
     const email = (prof as { email?: string | null } | null)?.email
     if (email) {
-      notifyBookingCancelled({
+      await notifyBookingCancelled({
         customerEmail: email,
         customerName:  (prof as { full_name?: string | null } | null)?.full_name ?? 'Pilot',
         ref:           notifyData.booking_reference ?? r.booking_id.slice(0, 8).toUpperCase(),

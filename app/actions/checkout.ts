@@ -1603,7 +1603,7 @@ export async function approveCheckoutReschedule(changeRequestId: string): Promis
       aircraft: aircraft?.registration ?? 'Unknown aircraft',
       bookingId: booking.id,
     })
-    void sendEmail({
+    await sendEmail({
       to: ownerProfile.email,
       subject: custTpl.subject,
       html: custTpl.html,
@@ -1620,7 +1620,7 @@ export async function approveCheckoutReschedule(changeRequestId: string): Promis
       aircraft: aircraft?.registration ?? 'Unknown aircraft',
       bookingId: booking.id,
     })
-    void sendEmail({
+    await sendEmail({
       to: ADMIN_EMAIL,
       subject: adminTpl.subject,
       html: adminTpl.html,
@@ -1713,7 +1713,7 @@ export async function rejectCheckoutReschedule(changeRequestId: string): Promise
       aircraft: aircraft?.registration ?? 'Unknown aircraft',
       bookingId: booking.id,
     })
-    void sendEmail({
+    await sendEmail({
       to: ownerProfile.email,
       subject: custTpl.subject,
       html: custTpl.html,
@@ -1731,7 +1731,7 @@ export async function rejectCheckoutReschedule(changeRequestId: string): Promise
       aircraft: aircraft?.registration ?? 'Unknown aircraft',
       bookingId: booking.id,
     })
-    void sendEmail({
+    await sendEmail({
       to: ADMIN_EMAIL,
       subject: adminTpl.subject,
       html: adminTpl.html,

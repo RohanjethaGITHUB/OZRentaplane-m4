@@ -30,6 +30,8 @@ import AdminRescheduleReviewProvider, {
 import AdminRejectDocsPanel from './AdminRejectDocsPanel'
 import AdminCancelBookingButton from './AdminCancelBookingButton'
 import AdminCloseBookingButton from './AdminCloseBookingButton'
+import AdminRescheduleBookingButton from './AdminRescheduleBookingButton'
+import { RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 import { deriveBookingLifecycleStage } from '@/lib/booking/booking-lifecycle-stage'
 import { isStandardBookingInvoicePaid } from '@/lib/booking/standard-booking-payment-state'
 import { getCheckoutPaymentDisplayState } from '@/lib/checkout-payment-state'
@@ -994,6 +996,11 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
     !['completed', 'cancelled', 'no_show', 'cancellation_requested', 'pending_post_flight_review', 'post_flight_approved', 'invoice_generated', 'payment_pending', 'paid', 'awaiting_flight_record', 'flight_record_overdue', 'checkout_completed_under_review', 'checkout_payment_required'].includes(booking.status) &&
     !['awaiting_flight_readings', 'readings_submitted', 'payment_required', 'payment_still_due', 'payment_review_pending', 'paid_closed', 'waived_closed', 'payment_void', 'payment_failed', 'cancelled', 'no_show', 'cancellation_requested', 'checkout_completed_under_review', 'checkout_payment_required'].includes(lifecycleStage.key)
 
+  // Admin can move a rental at any time, including after its slot has passed,
+  // until flight readings are submitted.
+  const canAdminRescheduleRental =
+    bookingType === 'standard' && !flightRecordRow && RESCHEDULABLE_RENTAL_STATUSES.includes(booking.status)
+
   const isFinalStatus =
     ['cancelled', 'completed', 'no_show'].includes(booking.status) ||
     ['cancelled', 'no_show', 'paid_closed', 'waived_closed'].includes(lifecycleStage.key)
@@ -1487,7 +1494,10 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
     created_at?: string
   } | null = null
 
-  if (bookingType === 'checkout' && ['checkout_requested', 'checkout_confirmed'].includes(status)) {
+  if (
+    (bookingType === 'checkout' && ['checkout_requested', 'checkout_confirmed'].includes(status)) ||
+    canAdminRescheduleRental
+  ) {
     const { data: rescheduleData } = await supabase
       .from('checkout_change_requests')
       .select('id, requested_scheduled_start, requested_scheduled_end, customer_note, admin_note, status, created_at')
@@ -1976,6 +1986,21 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
                     className="w-full sm:w-auto"
                   />
                 ) : null}
+                {canAdminRescheduleRental && (
+                  <AdminRescheduleBookingButton
+                    booking={{
+                      id: booking.id,
+                      booking_type: 'standard',
+                      status: booking.status,
+                      scheduled_start: booking.scheduled_start,
+                      scheduled_end: booking.scheduled_end,
+                      aircraft_name: (aircraft as { aircraft_type?: string } | null)?.aircraft_type?.replace(/^Cessna 172$/, 'Cessna 172N') ?? 'Cessna 172N',
+                      aircraft_registration: (aircraft as { registration?: string } | null)?.registration ?? 'VH-KZG',
+                    }}
+                    aircraftId={booking.aircraft_id}
+                    hasNightVfrRating={(customer as { has_night_vfr_rating?: boolean | null } | null)?.has_night_vfr_rating ?? null}
+                  />
+                )}
                 {isFlightCancellable && (
                   <AdminCancelBookingButton
                     bookingId={booking.id}
@@ -2460,7 +2485,7 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
         </div>
 
       </div>
-      {hasPendingReschedule && !isCheckoutRequestedStatus ? <AdminRescheduleStickyBar /> : null}
+      {hasPendingReschedule && !isCheckoutRequestedStatus ? <AdminRescheduleStickyBar isRental={!isCheckout} /> : null}
       </>
   )
 
@@ -2475,6 +2500,7 @@ export default async function AdminBookingDetailPage({ params }: PageProps) {
           requestedStart={pendingRescheduleAdmin.requested_scheduled_start}
           requestedEnd={pendingRescheduleAdmin.requested_scheduled_end}
           customerNote={pendingRescheduleAdmin.customer_note}
+          isRental={!isCheckout}
           customerName={(customer as { full_name?: string | null } | null)?.full_name ?? booking.pic_name ?? null}
         >
           {pageContent}

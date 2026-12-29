@@ -65,7 +65,7 @@ import {
   type WeeklyDigestFlightItem,
   type WeeklyDigestCustomerItem,
 } from '@/lib/email/templates/admin-digest'
-import type { SendEmailInput } from '@/lib/email/send-email'
+import { sendEmail, type SendEmailInput } from '@/lib/email/send-email'
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'devjamaviation@gmail.com'
 
@@ -586,7 +586,7 @@ export type EnqueueEmailJobInput = {
   payload: EmailOutboxPayload
 }
 
-export async function enqueueRentalBookingConfirmedEmails(opts: {
+export async function sendRentalBookingConfirmedEmails(opts: {
   bookingId: string
   customerId?: string | null
   customerName: string
@@ -658,10 +658,10 @@ export async function enqueueRentalBookingConfirmedEmails(opts: {
     })
   }
 
-  await enqueueEmailJobs(jobs)
+  await sendEmailJobsNow(jobs)
 }
 
-export async function enqueueRentalBookingRescheduledEmails(opts: {
+export async function sendRentalBookingRescheduledEmails(opts: {
   bookingId: string
   customerId?: string | null
   customerName: string
@@ -713,7 +713,7 @@ export async function enqueueRentalBookingRescheduledEmails(opts: {
     })
   }
 
-  await enqueueEmailJobs(jobs)
+  await sendEmailJobsNow(jobs)
 }
 
 export async function enqueueRentalBookingCancelledEmails(opts: {
@@ -782,7 +782,7 @@ export async function enqueueBookingConfirmedEmails(opts: {
   end: string
   bookingId: string
 }) {
-  await enqueueRentalBookingConfirmedEmails({
+  await sendRentalBookingConfirmedEmails({
     bookingId: opts.bookingId,
     customerName: opts.customerName,
     customerEmail: opts.customerEmail,
@@ -870,14 +870,14 @@ export async function enqueueCheckoutRequestSubmittedAdminEmail(opts: {
   ])
 }
 
-export async function enqueueCheckoutConfirmedEmail(opts: {
+export async function sendCheckoutConfirmedEmail(opts: {
   customerName: string
   customerEmail: string
   bookingId: string
   time: string
   aircraft: string
 }) {
-  await enqueueEmailJobs([
+  await sendEmailJobsNow([
     {
       eventType: 'checkout_confirmed',
       recipientEmail: opts.customerEmail,
@@ -994,7 +994,7 @@ export async function enqueueCheckoutCancelledByCustomerEmails(opts: {
   await enqueueEmailJobs(jobs)
 }
 
-export async function enqueueCheckoutCancelledByAdminEmail(opts: {
+export async function sendCheckoutCancelledByAdminEmail(opts: {
   bookingId: string
   customerId?: string | null
   customerName: string
@@ -1003,7 +1003,7 @@ export async function enqueueCheckoutCancelledByAdminEmail(opts: {
   scheduledTime?: string | null
   reason?: string | null
 }) {
-  await enqueueEmailJobs([
+  await sendEmailJobsNow([
     {
       eventType: 'checkout_cancelled_by_admin',
       recipientEmail: opts.customerEmail,
@@ -1022,7 +1022,7 @@ export async function enqueueCheckoutCancelledByAdminEmail(opts: {
   ])
 }
 
-export async function enqueueCustomerCheckoutTimeProposedEmail(opts: {
+export async function sendCustomerCheckoutTimeProposedEmail(opts: {
   bookingId: string
   customerId?: string | null
   customerName: string
@@ -1033,7 +1033,7 @@ export async function enqueueCustomerCheckoutTimeProposedEmail(opts: {
   aircraft?: string | null
   idempotencyKey?: string
 }) {
-  await enqueueEmailJobs([
+  await sendEmailJobsNow([
     {
       eventType: 'checkout_time_proposed',
       recipientEmail: opts.customerEmail,
@@ -1997,6 +1997,75 @@ export async function enqueueEmailJobs(jobs: EnqueueEmailJobInput[]) {
     })
     throw new Error('EMAIL_ENQUEUE_FAILED')
   }
+}
+
+/**
+ * Sends emails right away instead of waiting for the outbox cron.
+ *
+ * Each email is still recorded in email_outbox, so a repeat of the same event is
+ * not sent twice and a failed send is retried by the cron. Never throws: the
+ * booking change has already been saved by the time this runs.
+ */
+export async function sendEmailJobsNow(jobs: EnqueueEmailJobInput[]): Promise<void> {
+  if (jobs.length === 0) return
+  if (isLocalOrDevEnvironment()) {
+    console.info(`[email] Suppressed in local development: ${jobs.map((j) => j.eventType).join(', ')}`)
+    return
+  }
+
+  try {
+    const admin = createAdminClient()
+    // 'processing' stops the cron from sending the same email at the same time.
+    const { data, error } = await admin
+      .from('email_outbox')
+      .upsert(
+        jobs.map((job) => ({
+          event_type: job.eventType,
+          recipient_email: job.recipientEmail,
+          payload: job.payload,
+          idempotency_key: job.idempotencyKey,
+          status: 'processing',
+          attempts: 1,
+          locked_at: new Date().toISOString(),
+          locked_by: 'instant-send',
+        })),
+        { onConflict: 'idempotency_key', ignoreDuplicates: true },
+      )
+      .select('*')
+    if (error) throw new Error(error.message)
+
+    await Promise.all(((data ?? []) as EmailOutboxJob[]).map((job) => sendOutboxJobNow(admin, job)))
+  } catch (error) {
+    console.error('[email] instant send failed:', sanitizeErrorMessage(error instanceof Error ? error.message : String(error)))
+  }
+}
+
+async function sendOutboxJobNow(admin: ReturnType<typeof createAdminClient>, job: EmailOutboxJob): Promise<void> {
+  let failure: string | null = null
+  let providerMessageId: string | null = null
+  try {
+    if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) throw new Error('EMAIL_PROVIDER_NOT_CONFIGURED')
+    const result = await sendEmail({ ...renderOutboxEmail(job), entityIdText: job.idempotency_key })
+    if (result.status === 'failed') failure = 'PROVIDER_DELIVERY_FAILED'
+    providerMessageId = result.resendEmailId ?? null
+  } catch (error) {
+    failure = error instanceof Error ? error.message : 'UNKNOWN_EMAIL_ERROR'
+  }
+
+  if (failure) {
+    console.error('[email] instant send failed, left for retry:', { eventType: job.event_type, error: sanitizeErrorMessage(failure) })
+  }
+  const { error } = await admin
+    .from('email_outbox')
+    .update({
+      locked_at: null,
+      locked_by: null,
+      ...(failure
+        ? { status: 'pending', last_error: sanitizeErrorMessage(failure), available_at: nextEmailRetryAt(job.attempts) }
+        : { status: 'sent', sent_at: new Date().toISOString(), provider_message_id: providerMessageId }),
+    })
+    .eq('id', job.id)
+  if (error) console.error('[email] could not update email record:', sanitizeErrorMessage(error.message))
 }
 
 export function renderOutboxEmail(job: EmailOutboxJob): SendEmailInput {

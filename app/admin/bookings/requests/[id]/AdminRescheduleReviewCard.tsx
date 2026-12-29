@@ -10,6 +10,7 @@ type Props = {
   requestedEnd: string
   customerNote?: string | null
   customerName?: string | null
+  isRental?: boolean
 }
 
 function formatSydney(iso: string) {
@@ -32,7 +33,9 @@ export default function AdminRescheduleReviewCard({
   requestedEnd,
   customerNote,
   customerName,
+  isRental = false,
 }: Props) {
+  const noun = isRental ? 'flight' : 'checkout'
   return (
     <div className="rounded-2xl border border-amber-200 bg-white shadow-lg overflow-hidden">
       <div className="border-b border-amber-200/80 bg-amber-50/90 px-5 py-4 sm:px-6">
@@ -45,7 +48,7 @@ export default function AdminRescheduleReviewCard({
               Reschedule Request — Review Required
             </h3>
             <p className="text-[13px] text-[#334155] mt-1 leading-relaxed">
-              Customer proposed a new checkout time. The current slot stays held until you decide.
+              Customer proposed a new {noun} time. The current slot stays held until you decide.
             </p>
             {customerName?.trim() ? (
               <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-white px-2.5 py-1 text-[12px] font-semibold text-[#152d5a]">
@@ -73,19 +76,21 @@ export default function AdminRescheduleReviewCard({
 
         {customerNote?.trim() && (
           <div className="rounded-lg border border-[#152d5a]/10 bg-[#f8fbff] p-4">
-            <p className="text-[9px] uppercase tracking-widest text-[#4b6390] mb-2">Customer note</p>
+            <p className="text-[9px] uppercase tracking-widest text-[#4b6390] mb-2">{isRental ? 'Reason' : 'Customer note'}</p>
             <p className="text-sm text-[#334155] leading-relaxed">{customerNote.trim()}</p>
           </div>
         )}
 
         <p className="text-[12px] text-[#4b6390] leading-relaxed">
-          Approve to move the checkout to the requested slot (if still available), or reject to keep the current time.
+          Approve to move the {noun} to the requested slot (if still available), or reject to keep the current time.
+          {isRental ? ' The customer gets an email either way.' : ''}
         </p>
       </div>
 
       <div className="border-t border-amber-200/80 bg-amber-50/50 px-5 py-4 sm:px-6">
         <RescheduleActionButtons
           changeRequestId={changeRequestId}
+          isRental={isRental}
           tone="light"
           layout="footer"
           currentStart={currentStart}

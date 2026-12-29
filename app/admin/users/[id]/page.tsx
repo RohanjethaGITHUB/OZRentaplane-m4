@@ -164,9 +164,10 @@ export default async function AdminUserPage({
       .limit(100),
     supabase
       .from('checkout_change_requests')
-      .select('created_at, original_scheduled_start, checkout_request_id, status, bookings!inner(booking_owner_user_id)')
+      .select('created_at, original_scheduled_start, checkout_request_id, status, bookings!inner(booking_owner_user_id, booking_type)')
       .eq('status', 'pending')
       .eq('request_type', 'reschedule')
+      .eq('bookings.booking_type', 'checkout')
       .eq('bookings.booking_owner_user_id', params.id),
     supabase
       .from('booking_cancellation_requests')

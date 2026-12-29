@@ -31,13 +31,21 @@ import {
 } from '@/lib/booking/notifications'
 import {
   enqueueBookingConfirmedEmails,
-  enqueueRentalBookingConfirmedEmails,
-  enqueueRentalBookingRescheduledEmails,
+  sendRentalBookingConfirmedEmails,
+  sendRentalBookingRescheduledEmails,
   enqueueRentalBookingCancelledEmails,
 } from '@/lib/email/outbox'
 import { createPerfLogger } from '@/lib/perf/timing'
-import { checkAircraftAvailability } from '@/lib/booking/availability'
-import { sydneyInputToUTC } from '@/lib/utils/sydney-time'
+import {
+  applyRentalReschedule,
+  closePendingRentalRescheduleRequest,
+  formatRentalWindow,
+  needsRescheduleApproval,
+  RescheduleError,
+  resolveRescheduleWindow,
+  type RentalRescheduleActionResult,
+  type RescheduleTimeInput,
+} from '@/lib/booking/rental-reschedule'
 import {
   emitBookingChanged,
   emitOpsChanged,
@@ -391,7 +399,7 @@ export async function createBooking(
       'create_booking',
       'create_booking_email_enqueue',
       () =>
-        enqueueRentalBookingConfirmedEmails({
+        sendRentalBookingConfirmedEmails({
           bookingId: result.booking_id,
           customerId: userId,
           customerName: userFullName ?? 'Pilot',
@@ -1824,6 +1832,8 @@ export async function cancelBookingNow(bookingId: string): Promise<void> {
     .update({ status: 'cancelled' })
     .eq('related_booking_id', bookingId)
 
+  await closePendingRentalRescheduleRequest(admin, bookingId)
+
   // Status history — customer-facing
   await supabase.from('booking_status_history').insert({
     booking_id:         bookingId,
@@ -1882,7 +1892,7 @@ export async function cancelBookingNow(bookingId: string): Promise<void> {
         ? `${(prof as { phone_country_code?: string | null }).phone_country_code || ''} ${(prof as { phone_number?: string | null }).phone_number}`.trim()
         : null
 
-      notifyBookingCancelled({
+      await notifyBookingCancelled({
         customerEmail: email,
         customerName:  (prof as { full_name?: string | null } | null)?.full_name ?? 'Pilot',
         customerPhone,
@@ -1955,6 +1965,9 @@ export async function requestLateCancellation(
 
   if (updateErr) throw new Error('Failed to submit cancellation request.')
 
+  // Cancelling replaces any reschedule request still waiting for approval.
+  await closePendingRentalRescheduleRequest(createAdminClient(), bookingId)
+
   // Create the pending review record
   await supabase.from('booking_cancellation_requests').insert({
     booking_id:         bookingId,
@@ -2018,254 +2031,77 @@ export async function requestLateCancellation(
   void emitOpsChanged()
 }
 
-export type RescheduleFlightInput = {
-  startDate: string
-  startTime: string
-  returnDate?: string
-  endDate?: string
-  returnTime?: string
-  endTime?: string
-}
-
 /**
- * Reschedule a standard flight booking.
- * If departure is >= 12 hours away, customer can self-reschedule without admin confirmation.
- * If departure is < 12 hours away, manual admin approval is required.
+ * Customer reschedules their own rental, with no approval needed, while
+ * departure is at least 12 hours away. Closer than that, the customer sends a
+ * request instead (requestRentalReschedule in app/actions/rental-reschedule.ts).
  */
 export async function rescheduleFlightBooking(
   bookingId: string,
-  param1: string | RescheduleFlightInput,
-  param2?: string,
-  param3?: string,
-  param4?: string,
-): Promise<{ ok: boolean; message?: string }> {
-  const supabase = await createClient()
-  const { data: { user }, error: authError } = await supabase.auth.getUser()
-  if (authError || !user) throw new Error('Unauthorized')
+  input: RescheduleTimeInput,
+): Promise<RentalRescheduleActionResult> {
+  try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new RescheduleError('Please sign in again.')
 
-  let startDate: string
-  let startTime: string
-  let endDate: string
-  let endTime: string
-
-  if (typeof param1 === 'object' && param1 !== null) {
-    startDate = param1.startDate
-    startTime = param1.startTime
-    endDate = param1.returnDate ?? param1.endDate ?? param1.startDate
-    endTime = param1.returnTime ?? param1.endTime ?? ''
-  } else {
-    startDate = param1
-    startTime = param2 ?? ''
-    endDate = param4 ? (param3 ?? param1) : param1
-    endTime = param4 ?? param3 ?? ''
-  }
-
-  const requestedStartUtc = sydneyInputToUTC(`${startDate}T${startTime}`)
-  if (!requestedStartUtc) throw new Error('VALIDATION: Invalid requested flight date/time.')
-  const requestedStart = new Date(requestedStartUtc)
-  if (requestedStart <= new Date()) throw new Error('VALIDATION: Flight time must be in the future.')
-
-  const { data: booking, error: fetchErr } = await supabase
-    .from('bookings')
-    .select('id, status, booking_type, scheduled_start, scheduled_end, aircraft_id, booking_reference')
-    .eq('id', bookingId)
-    .eq('booking_owner_user_id', user.id)
-    .single()
-
-  if (fetchErr || !booking) throw new Error('Flight booking not found.')
-  if (booking.booking_type !== 'standard') throw new Error('VALIDATION: Only standard bookings can be rescheduled here.')
-
-  const origDurationMs = booking.scheduled_end && booking.scheduled_start
-    ? Math.max(30 * 60 * 1000, new Date(booking.scheduled_end).getTime() - new Date(booking.scheduled_start).getTime())
-    : 2 * 60 * 60 * 1000
-
-  let requestedEndUtc: string
-  if (endTime) {
-    const endUtc = sydneyInputToUTC(`${endDate}T${endTime}`)
-    if (!endUtc || new Date(endUtc) <= requestedStart) {
-      requestedEndUtc = new Date(requestedStart.getTime() + origDurationMs).toISOString()
-    } else {
-      requestedEndUtc = endUtc
+    const admin = createAdminClient()
+    const { data: booking } = await admin
+      .from('bookings')
+      .select('id, status, booking_type, scheduled_start, scheduled_end, aircraft_id, booking_reference, estimated_hours, estimated_amount')
+      .eq('id', bookingId)
+      .eq('booking_owner_user_id', user.id)
+      .maybeSingle()
+    if (!booking) throw new RescheduleError('Flight booking not found.')
+    if (needsRescheduleApproval(booking.scheduled_start)) {
+      throw new RescheduleError('This flight is now less than 12 hours away, so the new time needs approval. Please refresh the page and send a reschedule request.')
     }
-  } else {
-    requestedEndUtc = new Date(requestedStart.getTime() + origDurationMs).toISOString()
-  }
-  const requestedEnd = new Date(requestedEndUtc)
 
-  if (requestedEnd <= requestedStart) {
-    throw new Error('VALIDATION: Return time must be after departure time.')
-  }
-
-  // 12-hour rule check
-  const now = new Date()
-  const msUntilCurrent = new Date(booking.scheduled_start).getTime() - now.getTime()
-  if (msUntilCurrent < 12 * 60 * 60 * 1000) {
-    throw new Error('VALIDATION: Rescheduling within 12 hours of departure requires admin approval. Please contact OZ Rent A Plane.')
-  }
-
-  // Check aircraft availability
-  const { data: aircraft } = await supabase
-    .from('aircraft')
-    .select('registration, default_preflight_buffer_minutes, default_postflight_buffer_minutes')
-    .eq('id', booking.aircraft_id)
-    .single()
-
-  const preBufMs = (aircraft?.default_preflight_buffer_minutes ?? 0) * 60_000
-  const postBufMs = (aircraft?.default_postflight_buffer_minutes ?? 0) * 60_000
-  const expandedStart = new Date(requestedStart.getTime() - preBufMs)
-  const expandedEnd = new Date(requestedEnd.getTime() + postBufMs)
-
-  const availability = await checkAircraftAvailability(
-    supabase,
-    booking.aircraft_id,
-    expandedStart,
-    expandedEnd,
-    { excludeBookingId: bookingId },
-  )
-  if (!availability.available) {
-    throw new Error('AVAILABILITY: The requested flight slot is no longer available.')
-  }
-
-  const admin = createAdminClient()
-
-  // Cancel old schedule blocks for this booking
-  await admin
-    .from('schedule_blocks')
-    .update({ status: 'cancelled' })
-    .eq('related_booking_id', bookingId)
-    .eq('status', 'active')
-
-  const isMultiDay = startDate !== endDate
-
-  // Insert new schedule blocks
-  const newBlocks: any[] = [
-    {
-      aircraft_id: booking.aircraft_id,
-      related_booking_id: booking.id,
-      block_type: 'customer_booking',
-      start_time: requestedStart.toISOString(),
-      end_time: requestedEnd.toISOString(),
-      public_label: isMultiDay ? 'Multi-day Flight Booking' : 'Flight Booking',
-      internal_reason: null,
-      created_by_user_id: user.id,
-      created_by_role: 'customer',
-      is_public_visible: true,
-      status: 'active',
-    },
-  ]
-  if (preBufMs > 0) {
-    newBlocks.push({
-      aircraft_id: booking.aircraft_id,
-      related_booking_id: booking.id,
-      block_type: 'buffer',
-      start_time: expandedStart.toISOString(),
-      end_time: requestedStart.toISOString(),
-      public_label: null,
-      internal_reason: 'Pre-flight buffer (reschedule)',
-      created_by_user_id: user.id,
-      created_by_role: 'customer',
-      is_public_visible: false,
-      status: 'active',
+    const { start, end } = resolveRescheduleWindow(input, booking)
+    await applyRentalReschedule(admin, {
+      booking,
+      start,
+      end,
+      actorId: user.id,
+      actorRole: 'customer',
+      summary: 'Customer rescheduled the flight.',
     })
+    await closePendingRentalRescheduleRequest(admin, bookingId)
+
+    const [{ data: profile }, { data: aircraft }] = await Promise.all([
+      admin.from('profiles').select('full_name, email').eq('id', user.id).single(),
+      admin.from('aircraft').select('registration').eq('id', booking.aircraft_id).single(),
+    ])
+    if (profile?.email) {
+      await sendRentalBookingRescheduledEmails({
+        bookingId,
+        customerId: user.id,
+        customerName: profile.full_name?.trim() || 'Pilot',
+        customerEmail: profile.email,
+        bookingReference: booking.booking_reference ?? bookingId.slice(0, 8).toUpperCase(),
+        aircraft: aircraft?.registration ?? 'Aircraft',
+        originalTime: formatRentalWindow(booking.scheduled_start, booking.scheduled_end),
+        newTime: formatRentalWindow(start.toISOString(), end.toISOString()),
+        rescheduledBy: 'Customer',
+      }).catch((err: unknown) => console.error('[rescheduleFlightBooking] email failed:', err))
+    }
+
+    revalidatePath(`/dashboard/bookings/${bookingId}`)
+    revalidatePath('/dashboard/bookings')
+    revalidatePath('/dashboard')
+    revalidatePath('/admin')
+    revalidatePath('/admin/bookings/flights')
+    revalidatePath('/admin/calendar')
+
+    void emitBookingChanged({ bookingId, userId: user.id })
+    void emitOpsChanged()
+
+    return { ok: true }
+  } catch (error) {
+    // Returned, not thrown: Next.js hides thrown messages in production.
+    if (error instanceof RescheduleError) return { ok: false, error: error.message }
+    console.error('[rescheduleFlightBooking] failed:', error)
+    return { ok: false, error: 'Something went wrong. Please refresh the page and try again.' }
   }
-  if (postBufMs > 0) {
-    newBlocks.push({
-      aircraft_id: booking.aircraft_id,
-      related_booking_id: booking.id,
-      block_type: 'buffer',
-      start_time: requestedEnd.toISOString(),
-      end_time: expandedEnd.toISOString(),
-      public_label: null,
-      internal_reason: 'Post-flight buffer (reschedule)',
-      created_by_user_id: user.id,
-      created_by_role: 'customer',
-      is_public_visible: false,
-      status: 'active',
-    })
-  }
-
-  const { error: insertBlockErr } = await admin.from('schedule_blocks').insert(newBlocks)
-  if (insertBlockErr) {
-    throw new Error(`Failed to reserve the new schedule block: ${insertBlockErr.message}`)
-  }
-
-  // Update booking
-  const { error: updateBookingErr } = await admin
-    .from('bookings')
-    .update({
-      scheduled_start: requestedStart.toISOString(),
-      scheduled_end: requestedEnd.toISOString(),
-      updated_at: now.toISOString(),
-    })
-    .eq('id', bookingId)
-
-  if (updateBookingErr) {
-    throw new Error(`Failed to update flight booking schedule: ${updateBookingErr.message}`)
-  }
-
-  const displaySummary = isMultiDay
-    ? `${startDate} ${startTime} to ${endDate} ${endTime}`
-    : `${startDate} ${startTime} - ${endTime}`
-
-  await supabase.from('booking_status_history').insert({
-    booking_id: bookingId,
-    old_status: booking.status,
-    new_status: booking.status,
-    changed_by_user_id: user.id,
-    note: `Customer rescheduled flight to ${displaySummary} (Australia/Sydney).`,
-  })
-
-  await supabase.from('booking_audit_events').insert({
-    booking_id: bookingId,
-    aircraft_id: booking.aircraft_id,
-    actor_user_id: user.id,
-    actor_role: 'customer',
-    event_type: 'booking_rescheduled',
-    event_summary: 'Customer rescheduled flight booking.',
-    new_value: {
-      scheduled_start: requestedStart.toISOString(),
-      scheduled_end: requestedEnd.toISOString(),
-    },
-  })
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('full_name, email')
-    .eq('id', user.id)
-    .single()
-
-  if (profile?.email) {
-    const origTimeStr = booking.scheduled_start
-      ? new Date(booking.scheduled_start).toLocaleString('en-AU', {
-          timeZone: 'Australia/Sydney',
-          dateStyle: 'medium',
-          timeStyle: 'short',
-        })
-      : 'Previous schedule'
-
-    void enqueueRentalBookingRescheduledEmails({
-      bookingId,
-      customerId: user.id,
-      customerName: profile.full_name?.trim() || 'Pilot',
-      customerEmail: profile.email,
-      bookingReference: booking.booking_reference ?? bookingId.slice(0, 8).toUpperCase(),
-      aircraft: aircraft?.registration ?? 'Aircraft',
-      originalTime: origTimeStr,
-      newTime: `${displaySummary} (Sydney time)`,
-      rescheduledBy: 'Customer',
-    }).catch((err: unknown) => console.error('[rescheduleFlightBooking] email failed:', err))
-  }
-
-  revalidatePath(`/dashboard/bookings/${bookingId}`)
-  revalidatePath('/dashboard/bookings')
-  revalidatePath('/dashboard')
-  revalidatePath('/admin')
-  revalidatePath('/admin/bookings/flights')
-  revalidatePath('/admin/calendar')
-
-  void emitBookingChanged({ bookingId, userId: user.id })
-  void emitOpsChanged()
-
-  return { ok: true }
 }
 
