@@ -3141,7 +3141,80 @@ export async function adminDirectlyUpdateCheckoutTime(
     throw new Error(`AVAILABILITY: The selected time overlaps with ${conflicts.length} existing schedule block(s). Please choose a different time.`)
   }
 
-  // 4. Update bookings row directly
+  // 4. Move the reserved aircraft time: release the old slot, then reserve the new one
+  const { data: releasedBlocks, error: releaseErr } = await supabase
+    .from('schedule_blocks')
+    .update({ status: 'cancelled' })
+    .eq('related_booking_id', bookingId)
+    .eq('status', 'active')
+    .select('id')
+
+  if (releaseErr) {
+    console.error('[adminDirectlyUpdateCheckoutTime] slot release failed:', releaseErr)
+    throw new Error('Failed to release the existing checkout slot.')
+  }
+  const releasedBlockIds = (releasedBlocks ?? []).map((b) => b.id as string)
+
+  const restoreOldSlot = async () => {
+    if (releasedBlockIds.length === 0) return
+    const { error } = await supabase.from('schedule_blocks').update({ status: 'active' }).in('id', releasedBlockIds)
+    if (error) console.error('[adminDirectlyUpdateCheckoutTime] could not restore the old slot:', error)
+  }
+
+  const blockBase = {
+    aircraft_id:        booking.aircraft_id,
+    related_booking_id: bookingId,
+    created_by_user_id: adminId,
+    created_by_role:    'admin',
+    status:             'active',
+  }
+  const newBlocks: Array<Record<string, unknown>> = [
+    {
+      ...blockBase,
+      block_type:        'customer_booking',
+      start_time:        newStartISO,
+      end_time:          newEndISO,
+      public_label:      'Checkout Flight',
+      internal_reason:   null,
+      is_public_visible: true,
+    },
+  ]
+  // Zero-length buffers violate schedule_blocks_time_order_check.
+  if (preBufMs > 0) {
+    newBlocks.push({
+      ...blockBase,
+      block_type:        'buffer',
+      start_time:        expandedStart,
+      end_time:          newStartISO,
+      public_label:      null,
+      internal_reason:   'Pre-flight buffer (checkout time updated by admin)',
+      is_public_visible: false,
+    })
+  }
+  if (postBufMs > 0) {
+    newBlocks.push({
+      ...blockBase,
+      block_type:        'buffer',
+      start_time:        newEndISO,
+      end_time:          expandedEnd,
+      public_label:      null,
+      internal_reason:   'Post-flight buffer (checkout time updated by admin)',
+      is_public_visible: false,
+    })
+  }
+
+  const { data: insertedBlocks, error: blockInsErr } = await supabase
+    .from('schedule_blocks')
+    .insert(newBlocks)
+    .select('id')
+
+  if (blockInsErr) {
+    console.error('[adminDirectlyUpdateCheckoutTime] slot insert failed:', blockInsErr)
+    await restoreOldSlot()
+    throw new Error('Failed to reserve the new checkout slot.')
+  }
+
+  // 5. Update the booking itself
   const { error: updateErr } = await supabase
     .from('bookings')
     .update({
@@ -3153,36 +3226,12 @@ export async function adminDirectlyUpdateCheckoutTime(
 
   if (updateErr) {
     console.error('[adminDirectlyUpdateCheckoutTime] bookings update failed:', updateErr)
+    await supabase
+      .from('schedule_blocks')
+      .update({ status: 'cancelled' })
+      .in('id', (insertedBlocks ?? []).map((b) => b.id as string))
+    await restoreOldSlot()
     throw new Error('Failed to update checkout time.')
-  }
-
-  // 5. Replace schedule block
-  const { error: blockDelErr } = await supabase
-    .from('schedule_blocks')
-    .delete()
-    .eq('booking_id', bookingId)
-    .eq('block_type', 'booking')
-
-  if (blockDelErr) {
-    console.error('[adminDirectlyUpdateCheckoutTime] block delete failed:', blockDelErr)
-  }
-
-  const { error: blockInsErr } = await supabase
-    .from('schedule_blocks')
-    .insert({
-      aircraft_id:   booking.aircraft_id,
-      booking_id:    bookingId,
-      user_id:       booking.booking_owner_user_id,
-      block_type:    'booking',
-      start_time:    newStartISO,
-      end_time:      newEndISO,
-      activity_type: 'checkout',
-      label:         'Checkout Booking',
-      status:        'active',
-    })
-
-  if (blockInsErr) {
-    console.error('[adminDirectlyUpdateCheckoutTime] block insert failed:', blockInsErr)
   }
 
   // 6. If there was a pending proposal or reschedule request, mark it approved

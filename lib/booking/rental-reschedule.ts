@@ -20,6 +20,19 @@ export const SELF_RESCHEDULE_CUTOFF_HOURS = 12
 
 export const RESCHEDULABLE_RENTAL_STATUSES = ['confirmed', 'pending_confirmation', 'ready_for_dispatch']
 
+/** Past their time with no flight record yet, often because the flight never happened. */
+export const AWAITING_RECORD_RENTAL_STATUSES = ['awaiting_flight_record', 'flight_record_overdue']
+
+/** Admins can also move or cancel flights that are only waiting for a flight record. */
+export const ADMIN_CHANGEABLE_RENTAL_STATUSES = [...RESCHEDULABLE_RENTAL_STATUSES, ...AWAITING_RECORD_RENTAL_STATUSES]
+
+/** Once readings exist the flight was flown, so its time must not change. */
+export async function hasFlightRecord(admin: SupabaseClient, bookingId: string): Promise<boolean> {
+  const { data, error } = await admin.from('flight_records').select('id').eq('booking_id', bookingId).limit(1)
+  if (error) throw new Error(`Flight record lookup failed: ${error.message}`)
+  return (data ?? []).length > 0
+}
+
 export type RescheduleTimeInput = {
   startDate: string
   startTime: string
@@ -47,11 +60,14 @@ export function needsRescheduleApproval(scheduledStart: string, now: Date = new 
   return new Date(scheduledStart).getTime() - now.getTime() < SELF_RESCHEDULE_CUTOFF_HOURS * 60 * 60 * 1000
 }
 
-export function assertRentalCanBeRescheduled(booking: Pick<ReschedulableBooking, 'booking_type' | 'status'>): void {
+export function assertRentalCanBeRescheduled(
+  booking: Pick<ReschedulableBooking, 'booking_type' | 'status'>,
+  allowedStatuses: string[] = RESCHEDULABLE_RENTAL_STATUSES,
+): void {
   if (booking.booking_type !== 'standard') {
     throw new RescheduleError('Only rental bookings can be rescheduled here.')
   }
-  if (!RESCHEDULABLE_RENTAL_STATUSES.includes(booking.status)) {
+  if (!allowedStatuses.includes(booking.status)) {
     throw new RescheduleError(`This booking can no longer be rescheduled (status: ${booking.status.replace(/_/g, ' ')}).`)
   }
 }
@@ -157,7 +173,10 @@ export async function applyRentalReschedule(
   },
 ): Promise<void> {
   const { booking, start, end, actorId, actorRole, summary } = opts
-  assertRentalCanBeRescheduled(booking)
+  const allowedStatuses = actorRole === 'admin' ? ADMIN_CHANGEABLE_RENTAL_STATUSES : RESCHEDULABLE_RENTAL_STATUSES
+  assertRentalCanBeRescheduled(booking, allowedStatuses)
+  // An overdue flight that gets a new time is an ordinary upcoming flight again.
+  const newStatus = AWAITING_RECORD_RENTAL_STATUSES.includes(booking.status) ? 'confirmed' : booking.status
   const { bufferedStart, bufferedEnd } = await assertRentalSlotFree(admin, booking, start, end)
 
   const startISO = start.toISOString()
@@ -232,6 +251,7 @@ export async function applyRentalReschedule(
     const { data: updated, error: updateErr } = await admin
       .from('bookings')
       .update({
+        ...(newStatus !== booking.status ? { status: newStatus } : {}),
         scheduled_start: startISO,
         scheduled_end: endISO,
         estimated_hours: newHours,
@@ -244,7 +264,7 @@ export async function applyRentalReschedule(
       .eq('id', booking.id)
       .eq('scheduled_start', booking.scheduled_start)
       .eq('scheduled_end', booking.scheduled_end)
-      .in('status', RESCHEDULABLE_RENTAL_STATUSES)
+      .in('status', allowedStatuses)
       .select('id')
     if (updateErr) throw new Error(`Could not update the booking: ${updateErr.message}`)
     if (!updated || updated.length === 0) {
@@ -279,7 +299,7 @@ export async function applyRentalReschedule(
   const { error: historyErr } = await admin.from('booking_status_history').insert({
     booking_id: booking.id,
     old_status: booking.status,
-    new_status: booking.status,
+    new_status: newStatus,
     changed_by_user_id: actorId,
     note: `${summary} New time: ${formatRentalWindow(startISO, endISO)}.`,
   })

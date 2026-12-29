@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { notifyBookingCancelled } from '@/lib/booking/notifications'
-import { closePendingRentalRescheduleRequest } from '@/lib/booking/rental-reschedule'
+import { AWAITING_RECORD_RENTAL_STATUSES, closePendingRentalRescheduleRequest, hasFlightRecord } from '@/lib/booking/rental-reschedule'
 import { emitBookingChanged, emitChatMessage, emitOpsChanged, emitClearanceUpdated } from '@/lib/realtime/emit'
 
 async function requireAdmin() {
@@ -47,8 +47,6 @@ export async function cancelBookingByAdmin(bookingId: string, reason: string): P
     'invoice_generated',
     'payment_pending',
     'paid',
-    'awaiting_flight_record',
-    'flight_record_overdue',
     'checkout_completed_under_review',
     'checkout_payment_required',
   ]
@@ -59,6 +57,11 @@ export async function cancelBookingByAdmin(bookingId: string, reason: string): P
   const oldStatus = booking.status
   const isCheckout = booking.booking_type === 'checkout'
   const admin = createAdminClient()
+
+  // A flight waiting for its record can be cancelled only while no readings exist.
+  if (AWAITING_RECORD_RENTAL_STATUSES.includes(booking.status) && (await hasFlightRecord(admin, bookingId))) {
+    throw new Error('VALIDATION: Cannot cancel a booking after its flight readings have been submitted.')
+  }
 
   // 1. Update booking
   const updatePayload: Record<string, unknown> = {

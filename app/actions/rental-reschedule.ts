@@ -14,6 +14,7 @@ import {
   assertRescheduleWindow,
   closePendingRentalRescheduleRequest,
   formatRentalWindow,
+  hasFlightRecord,
   needsRescheduleApproval,
   RescheduleError,
   resolveRescheduleWindow,
@@ -465,6 +466,10 @@ export async function adminRescheduleRentalBooking(
     const { data } = await admin.from('bookings').select(BOOKING_COLUMNS).eq('id', bookingId).maybeSingle()
     const booking = data as RentalBooking | null
     if (!booking) throw new RescheduleError('Flight booking not found.')
+
+    if (await hasFlightRecord(admin, booking.id)) {
+      throw new RescheduleError('Flight readings have been submitted for this booking, so its time can no longer be changed.')
+    }
 
     const { start, end } = resolveRescheduleWindow(input, booking)
     await applyRentalReschedule(admin, {

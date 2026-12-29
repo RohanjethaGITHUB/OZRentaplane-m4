@@ -11,10 +11,18 @@ type Props = {
   booking: ModalProps['booking'] & { scheduled_end: string }
   aircraftId: string
   hasNightVfrRating?: boolean | null
+  label?: string
+  className?: string
 }
 
 /** Moves a rental straight away, with no customer request needed. The customer is emailed. */
-export default function AdminRescheduleBookingButton({ booking, aircraftId, hasNightVfrRating }: Props) {
+export default function AdminRescheduleBookingButton({
+  booking,
+  aircraftId,
+  hasNightVfrRating,
+  label = 'Reschedule Flight',
+  className,
+}: Props) {
   const router = useRouter()
   const [isOpen, setIsOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -50,10 +58,13 @@ export default function AdminRescheduleBookingButton({ booking, aircraftId, hasN
           setError(null)
           setIsOpen(true)
         }}
-        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-white hover:bg-[#f0f6ff] border border-[#152d5a]/25 text-[#152d5a] rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors shadow-xs"
+        className={
+          className ??
+          'inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-white hover:bg-[#f0f6ff] border border-[#152d5a]/25 text-[#152d5a] rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors shadow-xs'
+        }
       >
         <span className="material-symbols-outlined text-[16px]">event_repeat</span>
-        Reschedule Flight
+        {label}
       </button>
 
       {isOpen && (

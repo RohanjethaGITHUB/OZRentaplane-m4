@@ -183,6 +183,19 @@ test('checkouts and finished rentals cannot be moved here', async () => {
   }
 })
 
+test('admin can move an overdue flight, which becomes confirmed again; a customer cannot', async () => {
+  for (const status of ['awaiting_flight_record', 'flight_record_overdue']) {
+    const db = setup()
+    db.bookings[0].status = status
+    const overdue = { ...booking, status }
+    await assert.rejects(applyRentalReschedule(fakeDb(db), { booking: overdue, ...move, actorRole: 'customer' }), RescheduleError)
+    await applyRentalReschedule(fakeDb(db), { booking: overdue, ...move })
+    assert.equal(db.bookings[0].status, 'confirmed')
+    assert.equal(db.booking_status_history[0].old_status, status)
+    assert.equal(db.booking_status_history[0].new_status, 'confirmed')
+  }
+})
+
 test('emails show both times and escape customer text', () => {
   const data = {
     bookingId: 'b1',
