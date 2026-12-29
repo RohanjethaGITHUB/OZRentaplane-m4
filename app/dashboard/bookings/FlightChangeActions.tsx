@@ -3,13 +3,15 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { cancelBookingNow, requestLateCancellation, rescheduleFlightBooking } from '@/app/actions/booking'
+import { requestRentalReschedule } from '@/app/actions/rental-reschedule'
 import { checkCustomerAvailability, getDayAvailability, getDateRangeAvailability, type SafeConflict } from '@/app/actions/customer-availability'
 import CalendarDateField from '@/components/CalendarDateField'
 import ModalPortal from '@/components/ModalPortal'
-import { sydneyInputToUTC, formatSydTime, isSameSydneyCalendarDay } from '@/lib/utils/sydney-time'
+import { sydneyInputToUTC, formatSydTime, isSameSydneyCalendarDay, sydneyDateKey } from '@/lib/utils/sydney-time'
 import { getDayVfrWindow, isWithinDayVfrWindow } from '@/lib/utils/day-vfr'
 import { formatDateFromISO, formatTime12hFromISO } from '@/lib/formatDateTime'
 import { ADMIN_CONTACT_PHONE_DISPLAY, ADMIN_CONTACT_PHONE_TEL } from '@/lib/contact'
+import { needsRescheduleApproval, RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 
 type BookingLite = {
   id: string
@@ -27,6 +29,46 @@ type Props = {
   aircraftId: string
   hasNightVfrRating?: boolean | null
   variant?: 'default' | 'listCard'
+  /** True while a late-notice request is waiting for admin approval. */
+  hasPendingReschedule?: boolean
+  /** Off where the page already has its own cancel button. */
+  showCancel?: boolean
+}
+
+export type RescheduleFormData = {
+  startDate: string
+  startTime: string
+  returnDate?: string
+  returnTime?: string
+  reason?: string
+}
+
+/**
+ * instant: customer, 12 hours or more before departure; the flight moves right away.
+ * request: customer, less than 12 hours before departure; admin must approve.
+ * admin:   admin moves the flight directly and the customer is emailed.
+ */
+type RescheduleMode = 'instant' | 'request' | 'admin'
+
+const RESCHEDULE_MODE_TEXT: Record<RescheduleMode, { title: string; available: string; submit: string; submitting: string }> = {
+  instant: {
+    title: 'Reschedule Flight',
+    available: 'This flight time slot is available! Your booking will be rescheduled immediately.',
+    submit: 'Confirm Reschedule',
+    submitting: 'Updating...',
+  },
+  request: {
+    title: 'Request a New Flight Time',
+    available: 'This flight time slot is available. Send the request and our team will review it.',
+    submit: 'Send Request',
+    submitting: 'Sending...',
+  },
+  admin: {
+    title: 'Reschedule Flight',
+    available: 'This flight time slot is available. The flight will move right away and the customer will be emailed.',
+    submit: 'Reschedule Flight',
+    submitting: 'Updating...',
+  },
 }
 
 type AvailabilityState =
@@ -574,7 +616,9 @@ function formatMultiDaySchedulePoint(isoString?: string | null): string {
   return `${dateStr} at ${timeStr}`
 }
 
-function FlightRescheduleModal({
+export function FlightRescheduleModal({
+  mode = 'instant',
+  submitError = null,
   booking,
   aircraftId,
   initialNightVfrRating,
@@ -583,14 +627,18 @@ function FlightRescheduleModal({
   onClose,
   onSubmit,
 }: {
+  mode?: RescheduleMode
+  submitError?: string | null
   booking: BookingLite
   aircraftId: string
   initialNightVfrRating?: boolean | null
   originalDurationMin: number
   submitting: boolean
   onClose: () => void
-  onSubmit: (data: { startDate: string; startTime: string; returnDate?: string; returnTime?: string }) => void
+  onSubmit: (data: RescheduleFormData) => void
 }) {
+  const text = RESCHEDULE_MODE_TEXT[mode]
+  const [reason, setReason] = useState('')
   const isOriginalMultiDay = Boolean(
     booking.scheduled_start &&
     booking.scheduled_end &&
@@ -610,7 +658,14 @@ function FlightRescheduleModal({
   const [dayVfrError, setDayVfrError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const minDate = useMemo(() => getSydneyToday(), [])
+  // A flight that has already left can keep its departure and change its return.
+  const minDate = useMemo(() => {
+    const today = getSydneyToday()
+    const departed = new Date(booking.scheduled_start) < new Date()
+    const stillOut = !!booking.scheduled_end && new Date(booking.scheduled_end) > new Date()
+    const startDate = sydneyDateKey(booking.scheduled_start)
+    return departed && stillOut && startDate < today ? startDate : today
+  }, [booking.scheduled_start, booking.scheduled_end])
 
   // Calculate day VFR window & filter time options
   const dayVfrWindow = (selectedDate && nightVfrRating === false) ? getDayVfrWindow(selectedDate) : null
@@ -738,6 +793,18 @@ function FlightRescheduleModal({
       return
     }
 
+    // Same rules as assertRescheduleWindow on the server.
+    const sameStart = new Date(startUtc).getTime() === new Date(booking.scheduled_start).getTime()
+    const sameEnd = !!booking.scheduled_end && new Date(endUtc).getTime() === new Date(booking.scheduled_end).getTime()
+    if (sameStart && sameEnd) {
+      setAvailability({ status: 'unavailable', message: 'This is the current booking time. Please choose a different time.' })
+      return
+    }
+    if (new Date(startUtc) <= new Date() && !(sameStart && new Date(endUtc) > new Date())) {
+      setAvailability({ status: 'unavailable', message: 'This time has already passed. Please choose a later time.' })
+      return
+    }
+
     if (nightVfrRating === false && !isMultiDay) {
       const startMin = timeStrToMin(selectedStartTime)
       const endMin = timeStrToMin(selectedEndTime)
@@ -781,7 +848,7 @@ function FlightRescheduleModal({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [selectedDate, selectedEndDate, selectedStartTime, selectedEndTime, aircraftId, nightVfrRating, isMultiDay, booking.id])
+  }, [selectedDate, selectedEndDate, selectedStartTime, selectedEndTime, aircraftId, nightVfrRating, isMultiDay, booking.id, booking.scheduled_start, booking.scheduled_end])
 
   const canSubmit =
     Boolean(selectedDate && selectedStartTime && (!isMultiDay || selectedEndDate) && selectedEndTime) &&
@@ -810,6 +877,7 @@ function FlightRescheduleModal({
       startTime: selectedStartTime,
       returnDate: isMultiDay ? selectedEndDate : selectedDate,
       returnTime: selectedEndTime,
+      reason: reason.trim() || undefined,
     })
   }
 
@@ -827,7 +895,7 @@ function FlightRescheduleModal({
                 <span className="material-symbols-outlined text-[20px] sm:text-[22px]">calendar_month</span>
               </div>
               <div>
-                <h3 className="text-base sm:text-lg font-bold text-[#152d5a]">Reschedule Flight</h3>
+                <h3 className="text-base sm:text-lg font-bold text-[#152d5a]">{text.title}</h3>
                 <p className="text-[11px] sm:text-xs text-[#64748b]">Sydney Time (AEST/AEDT)</p>
               </div>
             </div>
@@ -849,6 +917,20 @@ function FlightRescheduleModal({
 
           {/* Modal Body */}
           <div className="px-6 py-5 space-y-4 overflow-y-auto min-h-0 flex-1">
+            {mode === 'request' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-amber-600 flex-shrink-0">lock_clock</span>
+                <p className="leading-relaxed">
+                  Your flight is less than 12 hours away, so the new time needs approval. Your current time stays booked until then.
+                  Need help quickly? Call{' '}
+                  <a href={`tel:${ADMIN_CONTACT_PHONE_TEL}`} className="font-bold underline underline-offset-2">
+                    {ADMIN_CONTACT_PHONE_DISPLAY}
+                  </a>
+                  .
+                </p>
+              </div>
+            )}
+
             {/* Current Schedule Summary Card */}
             {isMultiDay ? (
               <div className="bg-[#f8fbff] border border-[#152d5a]/10 rounded-xl p-4">
@@ -1371,7 +1453,7 @@ function FlightRescheduleModal({
                 <span className="material-symbols-outlined text-[18px] text-emerald-600" style={{ fontVariationSettings: "'FILL' 1" }}>
                   check_circle
                 </span>
-                <span className="font-semibold">This flight time slot is available! Your booking will be rescheduled immediately.</span>
+                <span className="font-semibold">{text.available}</span>
               </div>
             )}
 
@@ -1390,6 +1472,31 @@ function FlightRescheduleModal({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {mode === 'request' && (
+              <div>
+                <label htmlFor="reschedule-reason" className="block text-[11px] font-bold uppercase tracking-wider text-[#64748b] mb-1.5">
+                  Reason (optional)
+                </label>
+                <textarea
+                  id="reschedule-reason"
+                  rows={3}
+                  maxLength={1000}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  disabled={submitting}
+                  placeholder="Tell our team why you need a new time..."
+                  className="w-full px-4 py-3 bg-white border border-[#152d5a]/20 focus:border-[#1a4fd6] focus:outline-none focus:ring-2 focus:ring-[#1a4fd6]/20 rounded-xl text-[#152d5a] text-sm placeholder:text-[#94a3b8] transition-colors resize-none leading-relaxed"
+                />
+              </div>
+            )}
+
+            {submitError && !formError && (
+              <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 flex items-center gap-2">
+                <span className="material-symbols-outlined text-[18px] text-red-600">error</span>
+                <span>{submitError}</span>
               </div>
             )}
 
@@ -1418,7 +1525,7 @@ function FlightRescheduleModal({
               className="px-6 py-2.5 text-sm font-bold text-white bg-[#152d5a] hover:bg-[#1a3a6e] rounded-xl transition-colors shadow-sm disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2"
             >
               {submitting && <span className="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>}
-              {submitting ? 'Updating...' : 'Confirm Reschedule'}
+              {submitting ? text.submitting : text.submit}
             </button>
           </div>
         </div>
@@ -1433,11 +1540,13 @@ export default function FlightChangeActions({
   aircraftId,
   hasNightVfrRating,
   variant = 'default',
+  hasPendingReschedule = false,
+  showCancel = true,
 }: Props) {
   const router = useRouter()
   const isListCard = variant === 'listCard'
   const [rescheduleModalOpen, setRescheduleModalOpen] = useState(false)
-  const [rescheduleBlockedModalOpen, setRescheduleBlockedModalOpen] = useState(false)
+  const [rescheduleMode, setRescheduleMode] = useState<RescheduleMode>('instant')
   const [cancelModalOpen, setCancelModalOpen] = useState(false)
   const [lateCancelModalOpen, setLateCancelModalOpen] = useState(false)
   const [lateCancelReason, setLateCancelReason] = useState('')
@@ -1445,9 +1554,9 @@ export default function FlightChangeActions({
   const [isPending, startTransition] = useTransition()
 
   const msUntilDeparture = new Date(booking.scheduled_start).getTime() - Date.now()
-  const isWithin12Hours = msUntilDeparture < 12 * 60 * 60 * 1000
   const isWithin24Hours = msUntilDeparture <= 24 * 60 * 60 * 1000
-  const canModify = ['confirmed', 'pending_confirmation', 'ready_for_dispatch'].includes(booking.status)
+  const canModify = RESCHEDULABLE_RENTAL_STATUSES.includes(booking.status)
+  const flightIsOver = !!booking.scheduled_end && new Date(booking.scheduled_end).getTime() <= Date.now()
   const isMultiDayBooking = Boolean(
     booking.scheduled_start &&
     booking.scheduled_end &&
@@ -1468,11 +1577,8 @@ export default function FlightChangeActions({
 
   const openRescheduleFlow = () => {
     setActionError(null)
-    if (isWithin12Hours) {
-      setRescheduleBlockedModalOpen(true)
-    } else {
-      setRescheduleModalOpen(true)
-    }
+    setRescheduleMode(needsRescheduleApproval(booking.scheduled_start) ? 'request' : 'instant')
+    setRescheduleModalOpen(true)
   }
 
   const openCancelFlow = () => {
@@ -1484,14 +1590,21 @@ export default function FlightChangeActions({
     }
   }
 
-  const handleRescheduleSubmit = (data: { startDate: string; startTime: string; returnDate?: string; returnTime?: string }) => {
+  const handleRescheduleSubmit = ({ reason, ...times }: RescheduleFormData) => {
+    setActionError(null)
     startTransition(async () => {
       try {
-        await rescheduleFlightBooking(booking.id, data)
+        const result = rescheduleMode === 'request'
+          ? await requestRentalReschedule(booking.id, { ...times, reason })
+          : await rescheduleFlightBooking(booking.id, times)
+        if (!result.ok) {
+          setActionError(result.error)
+          return
+        }
         setRescheduleModalOpen(false)
         router.refresh()
-      } catch (err: any) {
-        setActionError(err?.message?.replace('VALIDATION: ', '')?.replace('AVAILABILITY: ', '') ?? 'Reschedule failed.')
+      } catch {
+        setActionError('Could not reach the server. Please try again.')
       }
     })
   }
@@ -1534,6 +1647,8 @@ export default function FlightChangeActions({
       {/* Reschedule Modal */}
       {rescheduleModalOpen && (
         <FlightRescheduleModal
+          mode={rescheduleMode}
+          submitError={actionError}
           booking={booking}
           aircraftId={aircraftId}
           initialNightVfrRating={hasNightVfrRating}
@@ -1542,55 +1657,6 @@ export default function FlightChangeActions({
           onClose={() => setRescheduleModalOpen(false)}
           onSubmit={handleRescheduleSubmit}
         />
-      )}
-
-      {/* Reschedule Blocked (<12h) Modal */}
-      {rescheduleBlockedModalOpen && (
-        <ModalPortal>
-          <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
-            <div className="w-full max-w-lg bg-white border border-[#152d5a]/10 rounded-2xl shadow-2xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-[#152d5a]/10 flex items-center justify-between">
-                <h3 className="text-lg font-bold text-[#152d5a]">Manual approval required</h3>
-                <button
-                  onClick={() => setRescheduleBlockedModalOpen(false)}
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[#64748b] hover:text-[#152d5a] hover:bg-[#f0f6ff] transition-colors"
-                >
-                  <span className="material-symbols-outlined text-[20px]">close</span>
-                </button>
-              </div>
-              <div className="px-6 py-5 space-y-3">
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center flex-shrink-0">
-                    <span className="material-symbols-outlined text-[18px]">lock_clock</span>
-                  </div>
-                  <p className="text-xs font-semibold text-amber-900">
-                    Direct rescheduling is locked within 12 hours of departure.
-                  </p>
-                </div>
-                <p className="text-sm text-[#4b6390] leading-relaxed">
-                  Your flight is scheduled less than 12 hours from now.
-                </p>
-                <p className="text-sm text-[#4b6390] leading-relaxed">
-                  To reschedule at this stage, please contact OZ Rent A Plane directly so operations can assist you with your schedule change.
-                </p>
-                <p className="text-sm text-[#152d5a] font-medium pt-1">
-                  Call:{' '}
-                  <a href={`tel:${ADMIN_CONTACT_PHONE_TEL}`} className="text-[#1a4fd6] hover:text-[#1540a8] underline underline-offset-2 font-bold">
-                    {ADMIN_CONTACT_PHONE_DISPLAY}
-                  </a>
-                </p>
-              </div>
-              <div className="px-6 py-4 border-t border-[#152d5a]/10 flex justify-end">
-                <button
-                  onClick={() => setRescheduleBlockedModalOpen(false)}
-                  className="px-5 py-2 text-sm font-semibold text-[#4b6390] hover:text-[#152d5a] border border-[#152d5a]/20 rounded-xl"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </ModalPortal>
       )}
 
       {/* Immediate Cancel Modal (>24h) */}
@@ -1763,22 +1829,30 @@ export default function FlightChangeActions({
 
       {canModify && (
         <div className={isListCard ? 'flex flex-col gap-2 w-full' : 'flex flex-wrap items-center gap-3'}>
-          <button
-            type="button"
-            onClick={openRescheduleFlow}
-            disabled={isPending}
-            className={modifyButtonClass}
-          >
-            Reschedule flight
-          </button>
-          <button
-            type="button"
-            onClick={openCancelFlow}
-            disabled={isPending}
-            className={cancelButtonClass}
-          >
-            Cancel flight
-          </button>
+          {hasPendingReschedule ? (
+            <p className="text-[12px] font-medium leading-snug text-amber-800">
+              Reschedule request waiting for approval
+            </p>
+          ) : !flightIsOver ? (
+            <button
+              type="button"
+              onClick={openRescheduleFlow}
+              disabled={isPending}
+              className={modifyButtonClass}
+            >
+              Reschedule flight
+            </button>
+          ) : null}
+          {showCancel && (
+            <button
+              type="button"
+              onClick={openCancelFlow}
+              disabled={isPending}
+              className={cancelButtonClass}
+            >
+              Cancel flight
+            </button>
+          )}
         </div>
       )}
     </>

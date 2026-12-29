@@ -123,6 +123,7 @@ export default function UpcomingBookingActions({
           }}
           aircraftId={booking.aircraft_id}
           hasNightVfrRating={hasNightVfrRating}
+          hasPendingReschedule={!!pendingRescheduleRequest}
         />
       ) : (
         <>

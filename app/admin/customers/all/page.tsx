@@ -30,8 +30,9 @@ export default async function AllCustomersPage({ searchParams }: { searchParams:
       .not('booking_owner_user_id', 'is', null),
     supabase
       .from('checkout_change_requests')
-      .select('created_at, original_scheduled_start, checkout_request_id, bookings!inner(booking_owner_user_id)')
+      .select('created_at, original_scheduled_start, checkout_request_id, bookings!inner(booking_owner_user_id, booking_type)')
       .eq('request_type', 'reschedule')
+      .eq('bookings.booking_type', 'checkout')
       .eq('status', 'pending'),
     supabase
       .from('booking_cancellation_requests')

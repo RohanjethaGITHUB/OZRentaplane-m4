@@ -39,6 +39,7 @@ type ProviderProps = {
   requestedEnd: string
   customerNote?: string | null
   customerName?: string | null
+  isRental?: boolean
   children: ReactNode
 }
 
@@ -50,6 +51,7 @@ export default function AdminRescheduleReviewProvider({
   requestedEnd,
   customerNote,
   customerName,
+  isRental = false,
   children,
 }: ProviderProps) {
   const [isOpen, setIsOpen] = useState(false)
@@ -97,6 +99,7 @@ export default function AdminRescheduleReviewProvider({
                     requestedEnd={requestedEnd}
                     customerNote={customerNote}
                     customerName={customerName}
+                    isRental={isRental}
                   />
                 </div>
               </div>
@@ -181,8 +184,8 @@ export function RescheduleReviewFooterWarning() {
   )
 }
 
-/** Sticky bar for confirmed checkouts that still need a reschedule decision (no Confirm Checkout footer). */
-export function AdminRescheduleStickyBar() {
+/** Sticky bar for confirmed bookings that still need a reschedule decision (no Confirm Checkout footer). */
+export function AdminRescheduleStickyBar({ isRental = false }: { isRental?: boolean }) {
   const { openReview } = useRescheduleReview()
   return (
     <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-gray-200 bg-white px-4 py-3 shadow-[0_-4px_24px_rgba(0,0,0,0.08)] md:px-6 md:py-4 lg:left-72">
@@ -190,7 +193,7 @@ export function AdminRescheduleStickyBar() {
         <div className="flex items-center gap-2.5 min-w-0 text-sm text-amber-900">
           <span className="material-symbols-outlined flex-shrink-0 text-amber-600 text-[18px] leading-none">warning</span>
           <span className="leading-snug">
-            Please review the requested new timings first. Approve or reject before continuing with this checkout.
+            Please review the requested new timings first. Approve or reject before continuing with this {isRental ? 'booking' : 'checkout'}.
           </span>
         </div>
         <button

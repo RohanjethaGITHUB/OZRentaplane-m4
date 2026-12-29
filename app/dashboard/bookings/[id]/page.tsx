@@ -2,6 +2,8 @@ import { redirect, notFound } from 'next/navigation'
 import Link from 'next/link'
 import { createClient, getCachedProfile, getCachedUser } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import FlightChangeActions from '../FlightChangeActions'
+import { RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 import { isXeroAutoConfirmOn } from '@/lib/xero/sync'
 import CustomerBookingShell from '../CustomerBookingShell'
 import PortalPageHero from '@/components/PortalPageHero'
@@ -353,8 +355,14 @@ function NextActionCard({
   checkoutLifecycleStatus,
   pendingRescheduleRequest,
   latestRescheduleRequest,
+  aircraftName,
+  aircraftRegistration,
+  hasNightVfrRating,
   autoConfirmBankTransfers = false,
 }: {
+  aircraftName?:            string | null
+  aircraftRegistration?:    string | null
+  hasNightVfrRating?:       boolean | null
   autoConfirmBankTransfers?: boolean
   status:                   string
   bookingType:              string
@@ -706,6 +714,17 @@ function NextActionCard({
                 heroLayout
               />
             )}
+            {bookingType === 'standard' && aircraftId && scheduledStart && (
+              <div className="mt-3">
+                <FlightChangeActions
+                  booking={{ id: bookingId, booking_type: bookingType, status, scheduled_start: scheduledStart, scheduled_end: scheduledEnd ?? null, aircraft_name: aircraftName, aircraft_registration: aircraftRegistration }}
+                  aircraftId={aircraftId}
+                  hasNightVfrRating={hasNightVfrRating}
+                  hasPendingReschedule={!!pendingRescheduleRequest}
+                  showCancel={false}
+                />
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -746,6 +765,17 @@ function NextActionCard({
                 departureSydney={departureSydney ?? ''}
                 heroLayout
               />
+            )}
+            {aircraftId && scheduledStart && (
+              <div className="mt-3">
+                <FlightChangeActions
+                  booking={{ id: bookingId, booking_type: bookingType, status, scheduled_start: scheduledStart, scheduled_end: scheduledEnd ?? null, aircraft_name: aircraftName, aircraft_registration: aircraftRegistration }}
+                  aircraftId={aircraftId}
+                  hasNightVfrRating={hasNightVfrRating}
+                  hasPendingReschedule={!!pendingRescheduleRequest}
+                  showCancel={false}
+                />
+              </div>
             )}
           </div>
           <span className="material-symbols-outlined text-[#4b6390]/30 text-2xl flex-shrink-0 self-center hidden sm:block">chevron_right</span>
@@ -1193,7 +1223,7 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
 
   const [
     { data: primaryActivePackage },
-    { data: latestRescheduleRequest },
+    { data: rawRescheduleRequest },
     { data: rawHistory },
     { data: termsAcceptanceRow },
   ] = await Promise.all([
@@ -1214,9 +1244,11 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
       .order('activated_at', { ascending: true })
       .limit(1)
       .maybeSingle(),
-    supabase
+    // Customer policies on this table only cover checkouts. Ownership of this
+    // booking was already checked above.
+    (booking.booking_type === 'standard' ? createAdminClient() : supabase)
       .from('checkout_change_requests')
-      .select('id, status, requested_scheduled_start, requested_scheduled_end, admin_note, customer_note, created_at')
+      .select('id, status, original_scheduled_start, original_scheduled_end, requested_scheduled_start, requested_scheduled_end, admin_note, customer_note, created_at')
       .eq('checkout_request_id', booking.id)
       .eq('request_type', 'reschedule')
       .order('created_at', { ascending: false })
@@ -1349,6 +1381,21 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
     }
   }
 
+  // For rentals, stop showing an old decision once the flight has moved again.
+  const sameTime = (a: string | null, b: string | null) => !!a && !!b && new Date(a).getTime() === new Date(b).getTime()
+  const latestRescheduleRequest =
+    booking.booking_type === 'standard' &&
+    rawRescheduleRequest &&
+    ((rawRescheduleRequest.status === 'approved' &&
+      !(sameTime(rawRescheduleRequest.requested_scheduled_start, booking.scheduled_start) &&
+        sameTime(rawRescheduleRequest.requested_scheduled_end, booking.scheduled_end))) ||
+      (rawRescheduleRequest.status === 'rejected' &&
+        !(sameTime(rawRescheduleRequest.original_scheduled_start, booking.scheduled_start) &&
+          sameTime(rawRescheduleRequest.original_scheduled_end, booking.scheduled_end))) ||
+      // A request left unanswered after the flight was flown or cancelled.
+      !RESCHEDULABLE_RENTAL_STATUSES.includes(booking.status))
+      ? null
+      : rawRescheduleRequest
   const pendingRescheduleRequest =
     latestRescheduleRequest?.status === 'pending'
       ? latestRescheduleRequest
@@ -2574,7 +2621,7 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
                     </div>
                   </div>
                   <p className="mt-3 text-[12px] text-amber-950 leading-relaxed">
-                    Review is pending with operations. Your current checkout time remains active until they approve or reject this change.
+                    Review is pending with operations. Your current {bookingType === 'checkout' ? 'checkout' : 'flight'} time remains active until they approve or reject this change.
                   </p>
                 </div>
             )}
@@ -2585,7 +2632,7 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
                   <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">New Time Confirmed</p>
                 </div>
                 <p className="text-[13px] text-emerald-900 leading-relaxed">
-                  Your reschedule was approved. The flight details above show your confirmed checkout time.
+                  Your reschedule was approved. The flight details above show your confirmed {bookingType === 'checkout' ? 'checkout' : 'flight'} time.
                 </p>
               </div>
             )}
@@ -2613,7 +2660,9 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
                         })}`
                       : ''}
                   </span>
-                  {' '}was not approved. Your original checkout time above remains active. You can request a different time if needed.
+                  {' '}was not approved.
+                  {bookingType === 'standard' && latestRescheduleRequest.admin_note ? ` Message from our team: ${latestRescheduleRequest.admin_note}. ` : ' '}
+                  Your original {bookingType === 'checkout' ? 'checkout' : 'flight'} time above remains active. You can request a different time if needed.
                 </p>
               </div>
             )}
@@ -2719,6 +2768,9 @@ export default async function BookingDetailPage({ params, searchParams }: PagePr
           checkoutLifecycleStatus={(booking as { checkout_lifecycle_status?: string | null }).checkout_lifecycle_status ?? null}
           pendingRescheduleRequest={pendingRescheduleRequest}
           latestRescheduleRequest={latestRescheduleRequest}
+          aircraftName={(aircraft?.aircraft_type ?? 'Cessna 172N').replace(/Cessna 172(?!N)/g, 'Cessna 172N')}
+          aircraftRegistration={aircraft?.registration ?? 'VH-KZG'}
+          hasNightVfrRating={profile?.has_night_vfr_rating ?? null}
         />
 
         {/* Terms accepted — shown at the bottom if present */}

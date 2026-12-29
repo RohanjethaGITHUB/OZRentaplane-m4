@@ -7,6 +7,7 @@ import {
   getCachedAdminShellBadges,
 } from '@/lib/admin/operational-counts'
 import { ActionQueueSection } from './ActionQueueSection'
+import { RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 import { createPerfLogger } from '@/lib/perf/timing'
 import { formatDateFromISO, formatTime12hFromISO } from '@/lib/formatDateTime'
 
@@ -722,11 +723,13 @@ export default async function AdminActionsPage({
       .filter((id): id is string => Boolean(id)),
   )
 
-  const checkoutRescheduleItems = (checkoutRescheduleRows ?? [])
+  const rescheduleItems = (checkoutRescheduleRows ?? [])
     .map((rawRow) => {
       const row = rawRow as CancelRequestRow
       const booking = firstItem(row.bookings)
       if (!booking) return null
+      const isRental = booking.booking_type === 'standard'
+      if (isRental && !RESCHEDULABLE_RENTAL_STATUSES.includes(booking.status)) return null
       const aircraft = firstItem(booking.aircraft)
       const profile = profileFor(booking.booking_owner_user_id)
       const customerLabel = fullCustomerName(profile, booking.pic_name)
@@ -734,15 +737,15 @@ export default async function AdminActionsPage({
       const isAdminProposed = (row as { admin_note?: string | null }).admin_note === 'admin_proposed'
 
       return {
-        key: `checkout-reschedule-${row.checkout_request_id ?? row.id}`,
-        groups: ['checkout'] as WorkflowFilter[],
-        badge: 'Checkout' as const,
+        key: `${isRental ? 'rental' : 'checkout'}-reschedule-${row.checkout_request_id ?? row.id}`,
+        groups: [isRental ? 'rental' : 'checkout'] as WorkflowFilter[],
+        badge: isRental ? ('Rental' as const) : ('Checkout' as const),
         badgeTone: 'warning' as const,
         title: isAdminProposed ? 'Time proposal pending' : 'Reschedule requested',
         description: isAdminProposed
           ? 'Proposed new checkout time awaiting customer confirmation.'
           : (row.customer_note || row.customer_message)
-            ? 'Customer proposed a new checkout time — review and approve or reject.'
+            ? `Customer proposed a new ${isRental ? 'flight' : 'checkout'} time — review and approve or reject.`
             : 'Pending reschedule request awaiting your approval.',
         customerLabel,
         customerEmail: profile?.email ?? null,
@@ -759,6 +762,9 @@ export default async function AdminActionsPage({
       } satisfies ActionItem
     })
     .filter(Boolean) as ActionItem[]
+
+  const checkoutRescheduleItems = rescheduleItems.filter((item) => item.groups.includes('checkout'))
+  const rentalRescheduleItems = rescheduleItems.filter((item) => item.groups.includes('rental'))
 
   const checkoutRequestItems = (checkoutRequestedRows ?? [])
     .filter((row) => !pendingRescheduleBookingIds.has((row as BookingRow).id))
@@ -957,7 +963,9 @@ export default async function AdminActionsPage({
     } satisfies ActionItem
   })
 
-  const standardUpcomingItems = (standardUpcomingRows ?? []).map((row) => {
+  const standardUpcomingItems = (standardUpcomingRows ?? [])
+    .filter((row) => !pendingRescheduleBookingIds.has((row as BookingRow).id))
+    .map((row) => {
     const booking = row as BookingRow
     const aircraft = firstItem(booking.aircraft)
     const profile = profileFor(booking.booking_owner_user_id)
@@ -1166,6 +1174,7 @@ export default async function AdminActionsPage({
   ]
 
   const bookingSummaryRows = [
+    ...rentalRescheduleItems,
     ...standardUpcomingItems,
     ...bookingFlightItems,
     ...bookingPostFlightItems,

@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient, getCachedProfile, getCachedUser } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { RESCHEDULABLE_RENTAL_STATUSES } from '@/lib/booking/rental-reschedule'
 import PortalPageHero from '@/components/PortalPageHero'
 import BookingsViewedTracker from './BookingsViewedTracker'
 import UpcomingBookingActions from './UpcomingBookingActions'
@@ -634,6 +636,25 @@ export default async function CustomerBookingsPage() {
       if (!rescheduleByCheckoutId.has(row.checkout_request_id)) {
         rescheduleByCheckoutId.set(row.checkout_request_id, row)
       }
+    }
+  }
+
+  // The table's customer policies only cover checkouts, so rental requests are
+  // read with the service role, limited to this customer's own bookings.
+  const activeRentalIds = rowsWithInvoices
+    .filter((b) => b.booking_type === 'standard' && RESCHEDULABLE_RENTAL_STATUSES.includes(b.status))
+    .map((b) => b.id)
+  if (activeRentalIds.length > 0) {
+    const { data: rentalRescheduleRows } = await createAdminClient()
+      .from('checkout_change_requests')
+      .select('id, status, checkout_request_id, requested_scheduled_start, requested_scheduled_end, admin_note, customer_note, created_at')
+      .in('checkout_request_id', activeRentalIds)
+      .eq('customer_id', user.id)
+      .eq('request_type', 'reschedule')
+      .eq('status', 'pending')
+
+    for (const row of (rentalRescheduleRows ?? []) as RescheduleRequestLite[]) {
+      rescheduleByCheckoutId.set(row.checkout_request_id, row)
     }
   }
 

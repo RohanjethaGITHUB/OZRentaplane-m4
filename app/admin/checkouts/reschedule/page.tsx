@@ -48,14 +48,15 @@ export default async function CheckoutReschedulePage({ searchParams }: { searchP
       id, checkout_request_id, request_type, status, created_at,
       original_scheduled_start, original_scheduled_end,
       requested_scheduled_start, requested_scheduled_end,
-      bookings (
-        id, status, booking_reference, checkout_lifecycle_status,
+      bookings!inner (
+        id, status, booking_type, booking_reference, checkout_lifecycle_status,
         scheduled_start, scheduled_end,
         aircraft ( registration ),
         profiles:booking_owner_user_id ( first_name, last_name, full_name, email )
       )
     `)
     .eq('request_type', 'reschedule')
+    .eq('bookings.booking_type', 'checkout')
     .order('created_at', { ascending: false })
 
   const normalized = (rows ?? []).map((row) => {

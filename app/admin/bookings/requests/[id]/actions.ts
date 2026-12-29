@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { notifyBookingCancelled } from '@/lib/booking/notifications'
+import { closePendingRentalRescheduleRequest } from '@/lib/booking/rental-reschedule'
 import { emitBookingChanged, emitChatMessage, emitOpsChanged, emitClearanceUpdated } from '@/lib/realtime/emit'
 
 async function requireAdmin() {
@@ -117,6 +118,8 @@ export async function cancelBookingByAdmin(bookingId: string, reason: string): P
 
   if (blockErr) console.error('[cancelBookingByAdmin] block cancel error:', blockErr)
 
+  if (!isCheckout) await closePendingRentalRescheduleRequest(admin, bookingId, adminId)
+
   // 3. Insert status history
   await admin.from('booking_status_history').insert({
     booking_id: bookingId,
@@ -186,7 +189,7 @@ export async function cancelBookingByAdmin(bookingId: string, reason: string): P
         ? `${(prof as { phone_country_code?: string | null }).phone_country_code || ''} ${(prof as { phone_number?: string | null }).phone_number}`.trim()
         : null
 
-      void notifyBookingCancelled({
+      await notifyBookingCancelled({
         customerEmail: email,
         customerName: (prof as { full_name?: string | null } | null)?.full_name ?? 'Pilot',
         customerPhone,
@@ -383,6 +386,8 @@ export async function permanentlyCloseBookingByAdmin(input: {
   if (blockErr) {
     console.error('[permanentlyCloseBookingByAdmin] block cancel error:', blockErr)
   }
+
+  if (!isCheckout) await closePendingRentalRescheduleRequest(admin, bookingId, adminId)
 
   // 3. Reject/cancel any active or unfinalised flight record so it doesn't hang around
   const { error: frErr } = await admin
