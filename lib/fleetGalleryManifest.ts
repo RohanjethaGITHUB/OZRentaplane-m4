@@ -5,6 +5,9 @@ export interface FleetGalleryImage {
 }
 
 const FLEET_GALLERY_BASENAMES = [
+  'Cessna_172N_over_the_Coast_at_Sunset',
+  'Cessna_172N_Runway_Takeoff_at_Sunset',
+  'Cessna_172N_Climbing_over_the_Airfield',
   '34C5BAB4-1742-48BF-8338-0B244B5C6F00',
   '79074056563__8B58ECEA-33E0-4579-BFBA-D362354375E4',
   '88bfc13d-5359-40a7-a762-b34b6b48decb',

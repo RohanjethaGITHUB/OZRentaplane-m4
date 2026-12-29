@@ -1,5 +1,6 @@
 import PreFooterCTA from '@/components/marketing/PreFooterCTA'
 import AtmoClouds from '@/components/AtmoClouds'
+import { PILOT_RESOURCES } from '@/lib/pilot-resources'
 
 export const dynamic = 'force-static'
 
@@ -57,89 +58,27 @@ export default function ResourcesPage() {
             Pilot Resources
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Cessna 172N POH */}
-            <article className="rounded-2xl border border-mkt-subtle bg-mkt-lift p-7 md:p-8 flex flex-col shadow-[0_4px_20px_rgba(15,40,90,0.09)]">
-              <p className="font-sans text-[10px] font-semibold tracking-[0.22em] uppercase text-brand-blue/50 mb-3">
-                PDF Document
-              </p>
-              <h2 className="font-serif text-2xl text-deep-ink mb-3">
-                Cessna 172N Pilot's Operating Handbook
-              </h2>
-              <p className="font-sans text-sm leading-relaxed text-muted-ink mb-6 grow">
-                Download the Pilot's Operating Handbook for the Cessna 172N Skyhawk.
-              </p>
-              <a
-                href="/resources/POH-Cessna172N-1980.pdf"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 self-start rounded-md bg-brand-blue text-white px-6 py-3 font-sans font-bold text-xs tracking-[0.14em] uppercase hover:bg-[#1541b1] transition-colors duration-200"
-              >
-                View / Download PDF
-              </a>
-            </article>
-
-            {/* Garmin aera 760 Pilot's Guide */}
-            <article className="rounded-2xl border border-mkt-subtle bg-mkt-lift p-7 md:p-8 flex flex-col shadow-[0_4px_20px_rgba(15,40,90,0.09)]">
-              <p className="font-sans text-[10px] font-semibold tracking-[0.22em] uppercase text-brand-blue/50 mb-3">
-                PDF Document
-              </p>
-              <h2 className="font-serif text-2xl text-deep-ink mb-3">
-                Garmin aera 760 Pilot&apos;s Guide
-              </h2>
-              <p className="font-sans text-sm leading-relaxed text-muted-ink mb-6 grow">
-                Download the Pilot&apos;s Guide for the Garmin aera 760 portable aviation navigator.
-              </p>
-              <a
-                href="/resources/Garmin.pdf"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 self-start rounded-md bg-brand-blue text-white px-6 py-3 font-sans font-bold text-xs tracking-[0.14em] uppercase hover:bg-[#1541b1] transition-colors duration-200"
-              >
-                View / Download PDF
-              </a>
-            </article>
-
-            {/* Flightcom 403mc Intercom Manual */}
-            <article className="rounded-2xl border border-mkt-subtle bg-mkt-lift p-7 md:p-8 flex flex-col shadow-[0_4px_20px_rgba(15,40,90,0.09)]">
-              <p className="font-sans text-[10px] font-semibold tracking-[0.22em] uppercase text-brand-blue/50 mb-3">
-                PDF Document
-              </p>
-              <h2 className="font-serif text-2xl text-deep-ink mb-3">
-                Flightcom 403mc Voice-Activated Intercom Manual
-              </h2>
-              <p className="font-sans text-sm leading-relaxed text-muted-ink mb-6 grow">
-                Download the installation and operating manual for the Flightcom Model 403mc voice-activated intercom.
-              </p>
-              <a
-                href="/resources/flightcom-403mc-intercom-user-manual.pdf"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 self-start rounded-md bg-brand-blue text-white px-6 py-3 font-sans font-bold text-xs tracking-[0.14em] uppercase hover:bg-[#1541b1] transition-colors duration-200"
-              >
-                View / Download PDF
-              </a>
-            </article>
-
-            {/* Bendix/King KMA 24/24H Audio Control System */}
-            <article className="rounded-2xl border border-mkt-subtle bg-mkt-lift p-7 md:p-8 flex flex-col shadow-[0_4px_20px_rgba(15,40,90,0.09)]">
-              <p className="font-sans text-[10px] font-semibold tracking-[0.22em] uppercase text-brand-blue/50 mb-3">
-                PDF Document
-              </p>
-              <h2 className="font-serif text-2xl text-deep-ink mb-3">
-                Bendix/King KMA 24 / 24H Audio Control Guide
-              </h2>
-              <p className="font-sans text-sm leading-relaxed text-muted-ink mb-6 grow">
-                Download the pilot&apos;s guide and operating specifications for the Bendix/King KMA 24 and KMA 24H audio control systems.
-              </p>
-              <a
-                href="/resources/KMA24_audio_panel.pdf"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 self-start rounded-md bg-brand-blue text-white px-6 py-3 font-sans font-bold text-xs tracking-[0.14em] uppercase hover:bg-[#1541b1] transition-colors duration-200"
-              >
-                View / Download PDF
-              </a>
-            </article>
+            {PILOT_RESOURCES.map((resource) => (
+              <article key={resource.href} className="rounded-2xl border border-mkt-subtle bg-mkt-lift p-7 md:p-8 flex flex-col shadow-[0_4px_20px_rgba(15,40,90,0.09)]">
+                <p className="font-sans text-[10px] font-semibold tracking-[0.22em] uppercase text-brand-blue/50 mb-3">
+                  PDF Document
+                </p>
+                <h2 className="font-serif text-2xl text-deep-ink mb-3">
+                  {resource.title}
+                </h2>
+                <p className="font-sans text-sm leading-relaxed text-muted-ink mb-6 grow">
+                  {resource.description}
+                </p>
+                <a
+                  href={resource.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 self-start rounded-md bg-brand-blue text-white px-6 py-3 font-sans font-bold text-xs tracking-[0.14em] uppercase hover:bg-[#1541b1] transition-colors duration-200"
+                >
+                  View / Download PDF
+                </a>
+              </article>
+            ))}
 
             {/* Coming soon */}
             <article className="rounded-2xl border border-mkt-subtle bg-mkt-lift p-7 md:p-8 flex flex-col shadow-[0_4px_20px_rgba(15,40,90,0.09)]">

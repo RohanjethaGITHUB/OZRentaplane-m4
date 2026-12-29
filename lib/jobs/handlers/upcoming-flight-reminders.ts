@@ -19,6 +19,7 @@ type ProfileJoin = {
   phone_number?: string | null
   phone_country_code?: string | null
   pilot_arn?: string | null
+  pilot_clearance_status?: string | null
 }
 
 type UpcomingBookingRow = {
@@ -93,7 +94,7 @@ export async function runUpcomingFlightRemindersSweep(
 
   const [{ data: profilesData }, { data: aircraftData }] = await Promise.all([
     userIds.length > 0
-      ? admin.from('profiles').select('id, email, first_name, full_name, phone_number, phone_country_code, pilot_arn').in('id', userIds)
+      ? admin.from('profiles').select('id, email, first_name, full_name, phone_number, phone_country_code, pilot_arn, pilot_clearance_status').in('id', userIds)
       : Promise.resolve({ data: [] }),
     aircraftIds.length > 0
       ? admin.from('aircraft').select('id, registration, display_name, model').in('id', aircraftIds)
@@ -204,6 +205,10 @@ export async function runUpcomingFlightRemindersSweep(
       hoursUntilFlight,
       status: booking.status,
       scheduledStartIso: booking.scheduled_start,
+      includeFlightResources:
+        bookingType === 'standard' &&
+        (status === 'confirmed' || status === 'ready_for_dispatch') &&
+        prof?.pilot_clearance_status === 'cleared_to_fly',
     }
 
     try {

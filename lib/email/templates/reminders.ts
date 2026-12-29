@@ -1,5 +1,6 @@
 import { renderBaseTemplate, escapeHtml } from './base-template'
 import { getAppUrl } from '../app-url'
+import { flightResourcesHtml } from './flight-resources'
 
 const appUrl = getAppUrl()
 
@@ -45,9 +46,12 @@ export function upcomingFlightReminderCustomerEmail(params: {
   bookingType: 'standard' | 'checkout' | string
   hoursUntilFlight: number
   bookingId: string
+  /** True only for a cleared pilot with a confirmed rental booking. */
+  includeFlightResources?: boolean
 }) {
   const { pilotName, bookingRef, aircraft, date, time, bookingType, hoursUntilFlight, bookingId } = params
   const isCheckout = bookingType === 'checkout'
+  const flightResources = params.includeFlightResources && !isCheckout ? flightResourcesHtml() : ''
   const bookingTypeLabel = isCheckout ? 'Checkout Flight' : 'Rental Flight'
   const timeframeLabel = hoursUntilFlight <= 18 ? '12 Hours' : '48 Hours'
 
@@ -89,7 +93,7 @@ export function upcomingFlightReminderCustomerEmail(params: {
         { label: 'Departure Base', value: 'Bankstown Airport (YSBK)' },
         { label: 'Status', value: 'Confirmed' },
       ],
-      extraHtml: preflightTips,
+      extraHtml: preflightTips + flightResources,
       ctaLabel: isCheckout ? 'View Checkout Details' : 'View My Booking',
       ctaUrl,
     }),
