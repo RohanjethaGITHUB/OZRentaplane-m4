@@ -206,9 +206,10 @@ export async function runUpcomingFlightRemindersSweep(
       status: booking.status,
       scheduledStartIso: booking.scheduled_start,
       includeFlightResources:
-        bookingType === 'standard' &&
-        (status === 'confirmed' || status === 'ready_for_dispatch') &&
-        prof?.pilot_clearance_status === 'cleared_to_fly',
+        (bookingType === 'standard' &&
+          (status === 'confirmed' || status === 'ready_for_dispatch') &&
+          prof?.pilot_clearance_status === 'cleared_to_fly') ||
+        (bookingType === 'checkout' && status === 'checkout_confirmed'),
     }
 
     try {

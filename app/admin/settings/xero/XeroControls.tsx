@@ -163,7 +163,8 @@ export function SettingsForm({ initial, connected }: { initial: XeroSettingsInpu
           />
         </div>
 
-        <div className="flex items-start justify-between gap-3 p-4 sm:gap-6 sm:px-5">
+        <div className="p-4 sm:px-5">
+          <div className="flex items-start justify-between gap-3 sm:gap-6">
           <div>
             <p className="text-sm font-semibold leading-snug text-[#0C2340]">
               Confirm payments automatically
@@ -187,21 +188,33 @@ export function SettingsForm({ initial, connected }: { initial: XeroSettingsInpu
                 ? 'On: fully paid bank transfers are confirmed without an admin.'
                 : 'Off: an admin approves each payment.'}
             </p>
-            {form.autoApprove && (
-              <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs leading-relaxed text-[#0C2340]">
-                <span className="material-symbols-outlined mt-px shrink-0 text-[16px] text-[#0b8cc0]">schedule</span>
-                <span>
-                  <strong>How long it takes:</strong> usually within {AUTO_CONFIRM_ETA} of the customer paying. The payment
-                  comes into Xero through the bank feed, Xero matches it to the invoice automatically, and the website
-                  confirms it within seconds. No one needs to do anything. If Xero can&apos;t match it by itself (for example
-                  the customer paid a different amount or left out the reference), it waits for someone to match it in Xero
-                  and the admins are emailed if it needs a check. Customers are told the same timing when they upload their
-                  receipt.
-                </span>
-              </div>
-            )}
           </div>
           <Toggle label="Confirm payments automatically" checked={form.autoApprove} onChange={(v) => set('autoApprove', v)} />
+          </div>
+          {/* Below the row, not beside the switch, so it gets the full width on phones. */}
+          {form.autoApprove && (
+            <div className="mt-3 flex items-start gap-2 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2.5 text-xs leading-relaxed text-[#0C2340]">
+              <span className="material-symbols-outlined mt-px shrink-0 text-[16px] text-[#0b8cc0]">schedule</span>
+              <div className="min-w-0">
+                <p>
+                  <strong>How long it takes:</strong> usually within {AUTO_CONFIRM_ETA} of the customer paying. No one needs to
+                  do anything.
+                </p>
+                <details className="mt-1">
+                  <summary className="cursor-pointer font-semibold text-[#1a4fd6]">How it works</summary>
+                  <p className="mt-1.5">
+                    The payment comes into Xero through the bank feed, Xero matches it to the invoice automatically, and the
+                    website confirms it within seconds.
+                  </p>
+                  <p className="mt-1.5">
+                    If Xero can&apos;t match it by itself (for example the customer paid a different amount or left out the
+                    reference), it waits for someone to match it in Xero and the admins are emailed if it needs a check.
+                  </p>
+                  <p className="mt-1.5">Customers are told the same timing when they upload their receipt.</p>
+                </details>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

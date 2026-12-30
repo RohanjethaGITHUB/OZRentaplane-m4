@@ -196,6 +196,7 @@ type AdminCheckoutRequestPayload = {
 
 type CheckoutConfirmedPayload = {
   bookingId: string
+  customerName?: string
   time: string
   aircraft: string
 }
@@ -885,6 +886,7 @@ export async function sendCheckoutConfirmedEmail(opts: {
       payload: {
         kind: 'checkout_confirmed',
         bookingId: opts.bookingId,
+        customerName: opts.customerName,
         time: opts.time,
         aircraft: opts.aircraft,
       },
@@ -2148,10 +2150,10 @@ export function renderOutboxEmail(job: EmailOutboxJob): SendEmailInput {
   }
 
   if (job.event_type === 'checkout_confirmed' && payload.kind === 'checkout_confirmed') {
-    const template = checkoutConfirmedEmail({
-      time: payload.time,
-      aircraft: payload.aircraft,
-    })
+    const template = checkoutConfirmedEmail(
+      { customerName: payload.customerName ?? null, time: payload.time, aircraft: payload.aircraft },
+      { includeFlightResources: true },
+    )
     return {
       to: job.recipient_email,
       subject: template.subject,

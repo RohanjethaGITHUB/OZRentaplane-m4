@@ -104,7 +104,7 @@ export default function AdminCalendarClient({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3 sm:space-y-5">
       <CalendarToolbar
         view={view}
         dateKey={dateKey}
@@ -120,7 +120,7 @@ export default function AdminCalendarClient({
         }}
       />
 
-      <div className="rounded-[16px] border border-[rgba(12,35,64,0.10)] bg-white p-4 shadow-[0_12px_28px_rgba(15,30,52,0.08)]">
+      <div className="rounded-[16px] border border-[rgba(12,35,64,0.10)] bg-white p-2 sm:p-4 shadow-[0_12px_28px_rgba(15,30,52,0.08)]">
         <div className="mb-4 hidden flex-wrap gap-2 lg:flex">
           <StatusPill tone="blue" label="Checkout Flight" />
           <StatusPill tone="green" label="Customer Booking" />

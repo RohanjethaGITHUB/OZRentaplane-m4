@@ -1,5 +1,6 @@
 import { renderBaseTemplate } from './base-template'
 import { getAppUrl } from '../app-url'
+import { flightResourcesHtml } from './flight-resources'
 
 const appUrl = getAppUrl()
 
@@ -32,6 +33,7 @@ export function checkoutRequestReceivedEmail(params?: {
             <li>You will receive an email and portal update as soon as your slot is confirmed.</li>
           </ul>
         </div>
+        ${flightResourcesHtml({ includeVideo: false })}
       `,
       ctaLabel: 'View Checkout Status',
       ctaUrl: `${appUrl}/dashboard/bookings${bookingId ? `/${bookingId}` : ''}`,
@@ -74,16 +76,22 @@ export function adminNewCheckoutRequestEmail(details: {
   }
 }
 
-export function checkoutConfirmedEmail(details: Record<string, string | null>) {
+export function checkoutConfirmedEmail(
+  details: Record<string, string | null>,
+  /** Customer email only: adds the private hangar video and the flight documents. */
+  options: { includeFlightResources?: boolean } = {},
+) {
+  const greeting = details.customerName ? `Hi ${details.customerName}, welcome` : 'Welcome'
   return {
     subject: 'Your checkout flight is confirmed',
     html: renderBaseTemplate({
       headline: 'Your checkout flight is confirmed',
-      message: 'Please bring your pilot licence, medical, and photo ID for your checkout flight.',
+      message: `${greeting} to OZ Rent A Plane! Your checkout flight is confirmed and we look forward to flying with you. Please bring your pilot licence, medical, and photo ID.`,
       details: [
         { label: 'Date/time', value: details.time },
         { label: 'Aircraft', value: details.aircraft },
       ],
+      extraHtml: options.includeFlightResources ? flightResourcesHtml() : undefined,
       ctaLabel: 'View Checkout Details',
       ctaUrl: `${appUrl}/dashboard/bookings`,
     }),

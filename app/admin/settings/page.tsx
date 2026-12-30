@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react'
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -7,7 +5,8 @@ import { getAppUrl } from '@/lib/email/app-url'
 import { isXeroConfigured, xeroRedirectUri, xeroWebhookKey } from '@/lib/xero/config'
 import { adminPathForLink, type XeroSourceType } from '@/lib/xero/payables'
 import { campaignTitle, type PromotionRow } from '@/lib/promotions'
-import { ConnectionButtons, CopyField, LinkActions, SettingsForm } from './xero/XeroControls'
+import { ConnectionButtons, CopyField, SettingsForm } from './xero/XeroControls'
+import BankTransfersList from './xero/BankTransfersList'
 
 export const metadata = { title: 'Xero Settings | Admin' }
 export const dynamic = 'force-dynamic'
@@ -30,7 +29,6 @@ type LinkRow = {
   review_reason: string | null
   last_error: string | null
   created_at: string
-  tenant_id: string | null
 }
 
 const CONNECT_ERRORS: Record<string, string> = {
@@ -50,19 +48,45 @@ const SOURCE_LABEL: Record<XeroSourceType, string> = {
   bt_flight: 'Flight charges',
 }
 
-const STATE_BADGE: Record<string, { label: string; className: string }> = {
-  waiting: { label: 'Waiting for payment', className: 'bg-slate-50 text-slate-700 border-slate-200' },
-  auto_approved: { label: 'Confirmed automatically', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  manual_approved: { label: 'Approved by admin', className: 'bg-blue-50 text-blue-700 border-blue-200' },
-  needs_review: { label: 'Needs review', className: 'bg-amber-50 text-amber-800 border-amber-200' },
-  closed: { label: 'Closed', className: 'bg-slate-100 text-slate-500 border-slate-200' },
+/** Every bank transfer for the connected Xero organisation, newest first. */
+async function loadLinks(admin: ReturnType<typeof createAdminClient>, tenantId: string | null): Promise<LinkRow[] | null> {
+  const BATCH = 1000 // Supabase returns at most 1000 rows per request
+  const rows: LinkRow[] = []
+  for (;;) {
+    let query = admin
+      .from('xero_payment_links')
+      .select(
+        'id, source_type, source_id, booking_id, purchase_id, customer_id, reference, description, amount_cents, xero_invoice_number, sync_status, xero_status, xero_amount_paid_cents, approval_state, review_reason, last_error, created_at',
+      )
+    // Rows from an earlier organisation (e.g. the Demo Company used for
+    // testing) are closed and kept for history, but not listed. A transfer
+    // that has not reached Xero yet has no organisation, so it is included:
+    // those are the "couldn't send" rows the admin needs to see.
+    if (tenantId) query = query.or(`tenant_id.eq.${tenantId},and(tenant_id.is.null,sync_status.in.(pending,error))`)
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(rows.length, rows.length + BATCH - 1)
+    if (error) {
+      console.error('[admin/settings] could not load bank transfers:', error.message)
+      return null
+    }
+    rows.push(...((data ?? []) as LinkRow[]))
+    if ((data ?? []).length < BATCH) return rows
+  }
 }
 
-const aud = (cents: number) => `$${(cents / 100).toFixed(2)}`
+/** Look rows up by id in small groups, so a long list does not make the request too long. */
+async function inGroups<T>(ids: string[], load: (group: string[]) => PromiseLike<{ data: T[] | null }>): Promise<T[]> {
+  const groups: string[][] = []
+  for (let i = 0; i < ids.length; i += 100) groups.push(ids.slice(i, i + 100))
+  return (await Promise.all(groups.map(load))).flatMap((res) => res.data ?? [])
+}
+
 const when = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('en-AU', { timeZone: 'Australia/Sydney', dateStyle: 'medium', timeStyle: 'short' }) : '—'
 
-function CardHeader({ icon, title, subtitle, right }: { icon: string; title: string; subtitle: string; right?: ReactNode }) {
+function CardHeader({ icon, title, subtitle }: { icon: string; title: string; subtitle: string }) {
   return (
     <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-5">
       <div className="flex items-start gap-3">
@@ -74,7 +98,6 @@ function CardHeader({ icon, title, subtitle, right }: { icon: string; title: str
           <p className="text-sm text-[#3d5a80]">{subtitle}</p>
         </div>
       </div>
-      {right}
     </div>
   )
 }
@@ -89,33 +112,23 @@ export default async function AdminSettingsPage({ searchParams }: { searchParams
   if (profile?.role !== 'admin') redirect('/dashboard')
 
   const admin = createAdminClient()
-  const [{ data: conn, error: connErr }, { data: settings }, { data: linkRows }] = await Promise.all([
+  const [{ data: conn, error: connErr }, { data: settings }] = await Promise.all([
     admin
       .from('xero_connection')
       .select('status, tenant_id, tenant_name, connected_at, last_error, last_error_at, last_sync_at')
       .eq('id', 1)
       .maybeSingle(),
     admin.from('xero_settings').select('*').eq('id', 1).maybeSingle(),
-    admin
-      .from('xero_payment_links')
-      .select(
-        'id, source_type, source_id, booking_id, purchase_id, customer_id, reference, description, amount_cents, xero_invoice_number, sync_status, xero_status, xero_amount_paid_cents, approval_state, review_reason, last_error, created_at, tenant_id',
-      )
-      .order('created_at', { ascending: false })
-      .limit(100),
   ])
 
   const migrationMissing = Boolean(connErr)
-  // Only rows for the Xero organisation connected now. Rows from an earlier
-  // organisation (e.g. the Demo Company used for testing) are closed and kept
-  // in the database for history, but not listed.
-  const currentTenantId = (conn as { tenant_id?: string | null } | null)?.tenant_id ?? null
-  const links = ((linkRows ?? []) as LinkRow[]).filter((l) => !currentTenantId || l.tenant_id === currentTenantId)
+  const loadedLinks = await loadLinks(admin, (conn as { tenant_id?: string | null } | null)?.tenant_id ?? null)
+  const links = loadedLinks ?? []
   const customerIds = Array.from(new Set(links.map((l) => l.customer_id).filter(Boolean))) as string[]
-  const { data: customers } = customerIds.length
-    ? await admin.from('profiles').select('id, full_name, email').in('id', customerIds)
-    : { data: [] as { id: string; full_name: string | null; email: string | null }[] }
-  const nameOf = new Map((customers ?? []).map((c) => [c.id, c.full_name || c.email || 'Customer']))
+  const customers = await inGroups<{ id: string; full_name: string | null; email: string | null }>(customerIds, (ids) =>
+    admin.from('profiles').select('id, full_name, email').in('id', ids),
+  )
+  const nameOf = new Map(customers.map((c) => [c.id, c.full_name || c.email || 'Customer']))
 
   // Block-time rows: name the sale the customer bought under (e.g. "End of
   // Year Sale package"); no sale = "Block time package". The sale is locked on
@@ -123,25 +136,27 @@ export default async function AdminSettingsPage({ searchParams }: { searchParams
   const purchaseIds = Array.from(
     new Set(links.filter((l) => l.source_type === 'bt_purchase' || l.source_type === 'bt_topup').map((l) => l.purchase_id).filter(Boolean)),
   ) as string[]
-  const { data: btSubs } = purchaseIds.length
-    ? await admin
+  const btSubs = await inGroups<{ id: string; purchase_id: string; kind: string; promotion_id: string | null; submitted_at: string }>(
+    purchaseIds,
+    (ids) =>
+      admin
         .from('block_time_bank_transfer_submissions')
         .select('id, purchase_id, kind, promotion_id, submitted_at')
-        .in('purchase_id', purchaseIds)
-        .order('submitted_at', { ascending: false })
-    : { data: [] as { id: string; purchase_id: string; kind: string; promotion_id: string | null; submitted_at: string }[] }
-  const promoIds = Array.from(new Set((btSubs ?? []).map((r) => r.promotion_id).filter(Boolean))) as string[]
+        .in('purchase_id', ids)
+        .order('submitted_at', { ascending: false }),
+  )
+  const promoIds = Array.from(new Set(btSubs.map((r) => r.promotion_id).filter(Boolean))) as string[]
   const { data: promos } = promoIds.length
     ? await admin.from('promotions').select('*').in('id', promoIds)
     : { data: [] as PromotionRow[] }
   const saleName = new Map(((promos ?? []) as PromotionRow[]).map((p) => [p.id, campaignTitle(p)]))
   const saleForLink = (l: LinkRow): string | null => {
     if (l.source_type === 'bt_topup') {
-      const sub = (btSubs ?? []).find((r) => r.id === l.source_id)
+      const sub = btSubs.find((r) => r.id === l.source_id)
       return sub?.promotion_id ? saleName.get(sub.promotion_id) ?? null : null
     }
     if (l.source_type === 'bt_purchase') {
-      const sub = (btSubs ?? []).find((r) => r.purchase_id === l.purchase_id && r.kind === 'purchase')
+      const sub = btSubs.find((r) => r.purchase_id === l.purchase_id && r.kind === 'purchase')
       return sub?.promotion_id ? saleName.get(sub.promotion_id) ?? null : null
     }
     return null
@@ -153,12 +168,28 @@ export default async function AdminSettingsPage({ searchParams }: { searchParams
     return SOURCE_LABEL[l.source_type]
   }
 
+  const transferRows = links.map((l) => ({
+    id: l.id,
+    created: when(l.created_at),
+    customer: (l.customer_id && nameOf.get(l.customer_id)) || '—',
+    label: labelFor(l),
+    href: adminPathForLink(l),
+    description: l.description,
+    reference: l.reference,
+    amount_cents: l.amount_cents,
+    paid_cents: Number(l.xero_amount_paid_cents ?? 0),
+    xero_invoice_number: l.xero_invoice_number,
+    sync_status: l.sync_status,
+    xero_status: l.xero_status,
+    approval_state: l.approval_state,
+    review_reason: l.review_reason,
+    last_error: l.last_error,
+  }))
+
   const connected = conn?.status === 'connected'
   const needsReconnect = conn?.status === 'error'
   const configured = isXeroConfigured()
   const appUrl = getAppUrl().replace(/\/+$/, '')
-  const needsReview = links.filter((l) => l.approval_state === 'needs_review')
-  const problems = links.filter((l) => l.sync_status === 'error')
   const connectError = searchParams.error ? CONNECT_ERRORS[searchParams.error] ?? searchParams.error : null
 
   const statusPill = connected
@@ -284,113 +315,12 @@ export default async function AdminSettingsPage({ searchParams }: { searchParams
             icon="receipt_long"
             title="Bank transfers sent to Xero"
             subtitle="Each receipt a customer uploaded, what Xero says about it, and what happened on the website."
-            right={
-              <div className="flex flex-wrap gap-2 text-xs">
-                <span className={`rounded-full border px-3 py-1 font-semibold ${needsReview.length ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-slate-200 bg-white text-slate-600'}`}>
-                  Needs review: {needsReview.length}
-                </span>
-                <span className={`rounded-full border px-3 py-1 font-semibold ${problems.length ? 'border-red-200 bg-red-50 text-red-800' : 'border-slate-200 bg-white text-slate-600'}`}>
-                  Couldn&apos;t send: {problems.length}
-                </span>
-                <span className="rounded-full border border-slate-200 bg-white px-3 py-1 font-semibold text-slate-600">Total: {links.length}</span>
-              </div>
-            }
           />
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-[#3d5a80]">
-                <tr>
-                  <th className="px-6 py-3">Created</th>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">For</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3">Xero</th>
-                  <th className="px-4 py-3">Website</th>
-                  <th className="px-4 py-3">Notes</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {links.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center">
-                      <span className="material-symbols-outlined text-[32px] text-slate-300">inbox</span>
-                      <p className="mt-1 text-sm font-medium text-slate-600">No bank transfers yet</p>
-                      <p className="text-xs text-slate-500">A row appears here when a customer uploads a bank transfer receipt.</p>
-                    </td>
-                  </tr>
-                )}
-                {links.map((l) => {
-                  // Paid in Xero but held for the admin (readings review, auto-approve
-                  // off, or no receipt yet): the money is in, a person acts next.
-                  const badge =
-                    l.approval_state === 'waiting' && l.xero_status === 'PAID'
-                      ? { label: 'Paid, needs admin', className: 'bg-amber-50 text-amber-800 border-amber-200' }
-                      : STATE_BADGE[l.approval_state] ?? STATE_BADGE.waiting
-                  const paidCents = Number(l.xero_amount_paid_cents ?? 0)
-                  const showPart = l.xero_status === 'AUTHORISED' && paidCents > 0
-                  const xeroLabel =
-                    l.sync_status === 'error'
-                      ? 'Not sent (retrying)'
-                      : l.sync_status === 'pending'
-                        ? 'Sending…'
-                        : l.sync_status === 'cancelled'
-                          ? 'Not needed'
-                          : l.xero_status === 'PAID'
-                            ? 'Paid'
-                            : l.xero_status === 'VOIDED'
-                              ? 'Voided'
-                              : l.xero_status === 'AUTHORISED' && paidCents > 0
-                                ? 'Part-paid'
-                                : l.xero_status === 'AUTHORISED'
-                                ? 'Awaiting payment'
-                                : l.xero_status ?? '—'
-                  return (
-                    <tr key={l.id} className="align-top">
-                      <td className="px-6 py-3 whitespace-nowrap text-slate-600">{when(l.created_at)}</td>
-                      <td className="px-4 py-3 text-[#0C2340]">{(l.customer_id && nameOf.get(l.customer_id)) || '—'}</td>
-                      <td className="px-4 py-3">
-                        <Link href={adminPathForLink(l)} className="text-[#1a4fd6] hover:underline">
-                          {labelFor(l)}
-                        </Link>
-                        <p className="text-xs text-slate-500">{l.description}</p>
-                      </td>
-                      <td className="px-4 py-3 text-right font-semibold text-[#0C2340] whitespace-nowrap">{aud(l.amount_cents)}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-[#0C2340]">{l.reference}</td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span className={showPart ? 'font-semibold text-amber-800' : 'text-[#0C2340]'}>{xeroLabel}</span>
-                        {showPart && (
-                          <p className="text-xs text-amber-800">
-                            {aud(paidCents)} paid · {aud(Math.max(l.amount_cents - paidCents, 0))} owing
-                          </p>
-                        )}
-                        {showPart && (l.approval_state === 'manual_approved' || l.approval_state === 'auto_approved') && (
-                          <p className="mt-1 max-w-[200px] whitespace-normal text-xs text-slate-500">
-                            Approved on the website. Collect the balance or clear it in Xero with a credit note.
-                          </p>
-                        )}
-                        {l.xero_invoice_number && <p className="text-xs text-slate-500">{l.xero_invoice_number}</p>}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span className={`inline-block rounded border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${badge.className}`}>
-                          {badge.label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 max-w-[340px] space-y-1">
-                        {l.review_reason && <p className="text-xs text-[#3d5a80]">{l.review_reason}</p>}
-                        {l.last_error && <p className="text-xs text-red-700">{l.last_error}</p>}
-                        <LinkActions
-                          linkId={l.id}
-                          canRetry={l.sync_status === 'error' || l.sync_status === 'pending' || l.approval_state === 'needs_review'}
-                          canDismiss={l.approval_state === 'needs_review'}
-                        />
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          {loadedLinks || migrationMissing ? (
+            <BankTransfersList rows={transferRows} />
+          ) : (
+            <p className="px-6 py-10 text-center text-sm text-red-700">Could not load the bank transfers. Please refresh the page.</p>
+          )}
         </section>
       </div>
     </>
