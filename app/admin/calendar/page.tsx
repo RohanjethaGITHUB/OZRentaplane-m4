@@ -165,14 +165,12 @@ export default async function AdminCalendarPage({ searchParams }: { searchParams
   return (
     <>
       <CalendarRealtimeListener />
-      <div className="pt-[calc(4.5rem+env(safe-area-inset-top))] sm:pt-0">
-        <AdminPortalHero
-          eyebrow="Calendar"
-          title="Operations Calendar"
-          subtitle="Day, week, and month scheduling for bookings and aircraft blocks."
-        />
-      </div>
-      <div className="admin-calendar-pilot mx-auto max-w-[1520px] px-4 py-8 pb-24 sm:px-6 md:px-8 lg:px-10">
+      <AdminPortalHero
+        eyebrow="Calendar"
+        title="Operations Calendar"
+        subtitle="Day, week, and month scheduling for bookings and aircraft blocks."
+      />
+      <div className="admin-calendar-pilot mx-auto max-w-[1520px] px-3 py-4 pb-24 sm:px-6 sm:py-8 md:px-8 lg:px-10">
         <AdminCalendarClient
           events={events}
           aircraftOptions={aircraftOptions}

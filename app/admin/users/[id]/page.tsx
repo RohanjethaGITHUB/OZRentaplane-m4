@@ -4,7 +4,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import CustomerProfileTabs from '../CustomerProfileTabs'
 import type { UserDocument, VerificationEvent } from '@/lib/supabase/types'
 import { formatDateTime } from '@/lib/formatDateTime'
-import { getCustomerCreditBalance, getCustomerCreditTransactions } from '@/app/actions/admin'
+import { getCustomerCreditBalance } from '@/app/actions/admin'
+import { getCustomerTransactions } from '@/lib/admin/get-customer-transactions'
 import { CLEARANCE_BADGE, CLEARANCE_LABEL, ACCOUNT_STATUS_BADGE, ACCOUNT_STATUS_LABEL } from '@/lib/pilot-status'
 import type { PilotClearanceStatus, AccountStatus } from '@/lib/supabase/types'
 import { getAttentionAssessment } from '@/app/admin/customers/attention-reason'
@@ -144,7 +145,7 @@ export default async function AdminUserPage({
       .select('amount_cents, entry_type')
       .eq('customer_id', params.id)
       .gt('amount_cents', 0),
-    getCustomerCreditTransactions(params.id),
+    getCustomerTransactions(params.id),
     supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('booking_owner_user_id', params.id),
     supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('booking_owner_user_id', params.id).eq('booking_type', 'checkout'),
     supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('booking_owner_user_id', params.id).eq('booking_type', 'standard'),
@@ -212,7 +213,7 @@ export default async function AdminUserPage({
       .order('created_at', { ascending: false }),
     supabase
       .from('invoices')
-      .select('id, invoice_number, booking_id, total, status, is_block_time_overage, created_at, paid_at, pdf_url, invoice_line_items ( type )')
+      .select('id, invoice_number, booking_id, block_time_purchase_id, total, status, is_block_time_overage, created_at, paid_at, pdf_url, invoice_line_items ( type )')
       .eq('user_id', params.id)
       .eq('type', 'flight')
       .eq('billing_mode', 'block_time')
@@ -281,6 +282,7 @@ export default async function AdminUserPage({
       id: row.id as string,
       invoice_number: row.invoice_number as string,
       booking_id: (row.booking_id as string | null) ?? null,
+      block_time_purchase_id: (row.block_time_purchase_id as string | null) ?? null,
       total: Number(row.total),
       status: row.status as string,
       kind: kind as 'usage' | 'overage' | 'landing_fee',
@@ -538,7 +540,7 @@ export default async function AdminUserPage({
 
   return (
     <div
-      className="pt-8 px-4 pb-20 sm:px-10"
+      className="pt-3 px-4 pb-20 sm:pt-6 sm:px-10 lg:pt-8"
       style={{
         backgroundImage: 'radial-gradient(at 0% 0%, rgba(183,200,222,0.04) 0, transparent 50%), radial-gradient(at 100% 0%, rgba(180,201,219,0.04) 0, transparent 50%)',
       }}
@@ -574,7 +576,7 @@ export default async function AdminUserPage({
         activeBlockTime={activeBlockTime}
         balanceCents={balanceCents ?? 0}
         totalRevenueCents={totalRevenueCents}
-        transactions={transactions ?? []}
+        transactions={transactions}
         totalBookingCount={totalBookingCount ?? 0}
         checkoutBookingCount={checkoutBookingCount ?? 0}
         standardBookingCount={standardBookingCount ?? 0}

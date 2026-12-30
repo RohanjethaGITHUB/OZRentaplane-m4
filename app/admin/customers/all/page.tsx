@@ -5,6 +5,7 @@ import { AdminPageHeader } from '@/app/admin/components/AdminUi'
 import CustomerDirectoryTable from './CustomerDirectoryTable'
 import { getCustomerDerivedStatus, getStatusFromQuery, hasActiveCheckoutBooking } from '@/app/admin/customers/customer-status'
 import { getAttentionAssessment } from '@/app/admin/customers/attention-reason'
+import { unpaidCheckoutReason, type UnpaidCheckoutInvoice } from '@/app/admin/customers/row-reason'
 
 export const metadata = { title: 'Customer Directory | Admin' }
 
@@ -17,7 +18,7 @@ export default async function AllCustomersPage({ searchParams }: { searchParams:
   const { data: profile } = await getCachedProfile(user.id, 'admin')
   if (profile?.role !== 'admin') redirect('/dashboard')
 
-  const [{ data: profiles }, { data: checkoutBookings }, { data: pendingRescheduleRows }, { data: pendingCancellationRows }, { data: userDocuments }, { data: pendingCheckoutPaymentProofs }] = await Promise.all([
+  const [{ data: profiles }, { data: checkoutBookings }, { data: pendingRescheduleRows }, { data: pendingCancellationRows }, { data: userDocuments }, { data: pendingCheckoutPaymentProofs }, { data: unpaidCheckoutInvoices }] = await Promise.all([
     supabase
     .from('profiles')
     .select('id, full_name, email, pilot_clearance_status, account_status, updated_at, phone_country_code, phone_number')
@@ -45,6 +46,11 @@ export default async function AllCustomersPage({ searchParams }: { searchParams:
       .from('checkout_bank_transfer_submissions')
       .select('customer_id, booking_id, status')
       .eq('status', 'pending_review'),
+    supabase
+      .from('checkout_invoices')
+      .select('customer_id, stripe_amount_due_cents, subtotal_cents, checkout_landing_subtotal_cents')
+      .eq('status', 'payment_required')
+      .order('created_at', { ascending: true }),
   ])
 
   const usersWithActiveCheckoutRequests = new Set(
@@ -57,6 +63,10 @@ export default async function AllCustomersPage({ searchParams }: { searchParams:
     (pendingCheckoutPaymentProofs ?? [])
       .map((row) => row.customer_id)
       .filter(Boolean),
+  )
+  // Oldest first, so the newest unpaid invoice wins.
+  const unpaidInvoiceByUser = new Map<string, UnpaidCheckoutInvoice>(
+    (unpaidCheckoutInvoices ?? []).map((invoice) => [invoice.customer_id, invoice]),
   )
   const docsByUser = new Map<string, Array<{ user_id: string; document_type: string; status: string; expiry_date: string | null; medical_class?: string | null }>>()
   for (const doc of userDocuments ?? []) {
@@ -108,6 +118,7 @@ export default async function AllCustomersPage({ searchParams }: { searchParams:
         lifecycleStatus: derivedStatus,
         needsAttention: attention.hasIssue,
         attentionReason: attention.hasIssue ? attention.reason : null,
+        paymentReason: derivedStatus === 'payment_required' ? unpaidCheckoutReason(unpaidInvoiceByUser.get(p.id)) : null,
         hasPendingPaymentProof:
           derivedStatus === 'payment_required' && usersWithPendingPaymentProof.has(p.id),
       }

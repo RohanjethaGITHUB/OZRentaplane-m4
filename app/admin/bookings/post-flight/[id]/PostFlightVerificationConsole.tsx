@@ -185,6 +185,7 @@ export default function PostFlightVerificationConsole({
   const router = useRouter()
   const [evidenceViewerOpen, setEvidenceViewerOpen] = useState(false)
   const [bankReceiptViewerOpen, setBankReceiptViewerOpen] = useState(false)
+  const [bankReceiptPreviewFailed, setBankReceiptPreviewFailed] = useState(false)
   const [activeDecision, setActiveDecision] = useState<'approve' | 'clarify'>('approve')
   const [approvalMode, setApprovalMode] = useState<'standard' | 'correction'>('standard')
   const [correctionReason, setCorrectionReason] = useState('')
@@ -364,6 +365,43 @@ export default function PostFlightVerificationConsole({
         },
       ]
     : []
+
+  // Receipts can be PDFs, which cannot be shown in an <img>, so those get an icon instead.
+  const isBankReceiptPdf = /\.pdf(?:[?#]|$)/i.test(bankReceiptSignedUrl ?? '')
+  const bankReceiptThumbnail = bankReceiptSignedUrl ? (
+    <div>
+      <p className="text-[10px] uppercase font-bold text-slate-400 mb-2">Bank Transfer Receipt</p>
+      <button
+        type="button"
+        onClick={() => setBankReceiptViewerOpen(true)}
+        className="group relative flex max-w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50/60 hover:border-blue-300 p-2 text-left transition-all"
+      >
+        <div className="h-10 w-10 overflow-hidden rounded-lg bg-slate-200 flex-shrink-0 flex items-center justify-center">
+          {isBankReceiptPdf || bankReceiptPreviewFailed ? (
+            <span className="material-symbols-outlined text-xl text-slate-500">
+              {isBankReceiptPdf ? 'picture_as_pdf' : 'description'}
+            </span>
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={bankReceiptSignedUrl}
+              alt="Bank transfer receipt"
+              onError={() => setBankReceiptPreviewFailed(true)}
+              className="h-full w-full object-cover group-hover:scale-105 transition-transform"
+            />
+          )}
+        </div>
+        <div className="min-w-0 pr-2">
+          <p className="text-xs font-semibold text-slate-800 truncate max-w-[180px]">
+            {bankReceiptFilename || 'Transfer receipt'}
+          </p>
+          <p className="text-[10px] text-slate-400">
+            {isBankReceiptPdf ? 'Click to open PDF' : 'Click to enlarge'}
+          </p>
+        </div>
+      </button>
+    </div>
+  ) : null
 
   const formattedHourlyRate = hourlyRate.toLocaleString('en-AU', {
     style: 'currency',
@@ -1545,17 +1583,31 @@ export default function PostFlightVerificationConsole({
               <p className="text-[11px] text-slate-500">Upfront payment details and transaction proof</p>
             </div>
           </div>
-          {isSettled ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3.5 py-1 text-xs font-bold text-emerald-800 self-start sm:self-auto">
-              <span className="material-symbols-outlined text-sm text-emerald-600">check_circle</span>
-              Payment Verified &amp; Settled
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1 text-xs font-bold text-amber-800 self-start sm:self-auto">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-              Payment Verification Required
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {isSettled ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3.5 py-1 text-xs font-bold text-emerald-800 self-start sm:self-auto">
+                <span className="material-symbols-outlined text-sm text-emerald-600">check_circle</span>
+                Payment Verified &amp; Settled
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1 text-xs font-bold text-amber-800 self-start sm:self-auto">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                Payment Verification Required
+              </span>
+            )}
+
+            {/* Bank Receipt Button */}
+            {bankReceiptSignedUrl && (
+              <button
+                type="button"
+                onClick={() => setBankReceiptViewerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a4fd6] hover:bg-[#152d5a] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-all"
+              >
+                <span className="material-symbols-outlined text-base">receipt_long</span>
+                View Evidence ({receiptFiles.length})
+              </button>
+            )}
+          </div>
         </div>
 
         {isSplitPayment ? (
@@ -1645,18 +1697,7 @@ export default function PostFlightVerificationConsole({
                 </div>
               </div>
 
-              {bankReceiptSignedUrl ? (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setBankReceiptViewerOpen(true)}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/80 p-3.5 text-xs font-bold text-[#1a4fd6] transition-all hover:border-[#1a4fd6] hover:bg-blue-100/60 text-center [overflow-wrap:anywhere]"
-                  >
-                    <span className="material-symbols-outlined shrink-0 text-lg">open_in_new</span>
-                    View Uploaded Bank Transfer Receipt Document ({bankReceiptFilename || 'Receipt File'})
-                  </button>
-                </div>
-              ) : (
+              {bankReceiptThumbnail ?? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-800">
                   No bank transfer receipt image file was attached.
                 </div>
@@ -1701,18 +1742,7 @@ export default function PostFlightVerificationConsole({
               </div>
             </div>
 
-            {bankReceiptSignedUrl ? (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setBankReceiptViewerOpen(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/50 p-4 text-xs font-bold text-[#1a4fd6] transition-all hover:border-[#1a4fd6] hover:bg-blue-50 text-center [overflow-wrap:anywhere]"
-                >
-                  <span className="material-symbols-outlined shrink-0 text-xl">open_in_new</span>
-                  View Uploaded Bank Transfer Receipt Document ({bankReceiptFilename || 'Receipt File'})
-                </button>
-              </div>
-            ) : (
+            {bankReceiptThumbnail ?? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-800">
                 No bank transfer receipt image file was attached.
               </div>
@@ -1848,22 +1878,16 @@ export default function PostFlightVerificationConsole({
             </div>
           )}
 
-          {currentLandingSubtotalCents > 0 && (
-            <div className="space-y-1">
-              <div className="flex justify-between gap-3 text-slate-700">
-                <span>Airport Landing Fees Subtotal:</span>
-                <span className="shrink-0 font-semibold text-slate-900 tabular-nums">
-                  ${(currentLandingSubtotalCents / 100).toFixed(2)}
-                </span>
-              </div>
-              {calculatedLandings.map((cl, i) => (
-                <div key={i} className="flex justify-between gap-3 text-[11px] text-slate-500 pl-3">
-                  <span>{cl.icaoCode} &middot; {cl.airportName} (${(cl.rateCents / 100).toFixed(2)} &times; {cl.landingCount})</span>
-                  <span className="shrink-0 tabular-nums font-medium">${(cl.totalCents / 100).toFixed(2)}</span>
-                </div>
-              ))}
+          {currentLandingSubtotalCents > 0 && calculatedLandings.map((cl, i) => (
+            <div key={i} className="flex justify-between gap-3 text-slate-700">
+              <span>
+                Landing Fee &ndash; {cl.icaoCode} &middot; {cl.airportName} ({cl.landingCount} &times; ${(cl.rateCents / 100).toFixed(2)}):
+              </span>
+              <span className="shrink-0 font-semibold text-slate-900 tabular-nums">
+                ${(cl.totalCents / 100).toFixed(2)}
+              </span>
             </div>
-          )}
+          ))}
 
           {creditAppliedCents > 0 && (
             <div className="flex justify-between gap-3 text-emerald-700 font-medium">
@@ -1978,7 +2002,7 @@ export default function PostFlightVerificationConsole({
               </div>
               <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-bold self-start sm:self-auto">
                 <span className="material-symbols-outlined text-sm">check_circle</span>
-                {currentStatus === 'approved_with_correction' ? 'Approved with Correction' : 'Standard Settled'}
+                {currentStatus === 'approved_with_correction' ? 'Approved with Correction' : 'Approved as Submitted'}
               </span>
             </div>
 
@@ -2066,7 +2090,7 @@ export default function PostFlightVerificationConsole({
                         ? 'Override & Settle'
                         : remainingBalanceCents > 0
                         ? 'Enforce & Request Payment'
-                        : 'Approve & Settle'}
+                        : 'Approve Flight'}
                     </span>
                   </button>
 
@@ -2275,9 +2299,9 @@ export default function PostFlightVerificationConsole({
                               className="accent-emerald-600"
                             />
                             <div>
-                              <p className="text-xs font-bold">Standard Settlement</p>
+                              <p className="text-xs font-bold">Approve as Submitted</p>
                               <p className="text-[11px] text-slate-500">
-                                Confirm submitted readings &amp; mark invoice paid as calculated
+                                Readings are correct. Approve the flight and mark the invoice as paid
                               </p>
                             </div>
                           </label>
@@ -2300,7 +2324,7 @@ export default function PostFlightVerificationConsole({
                             <div>
                               <p className="text-xs font-bold">Approve with Correction</p>
                               <p className="text-[11px] text-slate-500">
-                                Override readings with an admin note for official record
+                                Readings were changed. Approve with a note explaining the correction
                               </p>
                             </div>
                           </label>
@@ -2352,12 +2376,12 @@ export default function PostFlightVerificationConsole({
                         >
                           <LoadingButtonContent
                             loading={loading}
-                            loadingLabel="Approving & Settling..."
+                            loadingLabel="Approving Flight..."
                           >
                             <span className="material-symbols-outlined text-lg">verified</span>
                             {actualHoursRefundRequest?.requested && refundDecision === null && !deferRefundDecision
                               ? 'Choose Refund Decision (Above) or Check Settle Later'
-                              : `Approve Post-Flight & Settle (${formattedTotal})`}
+                              : `Approve Flight & Mark as Paid (${formattedTotal})`}
                           </LoadingButtonContent>
                         </button>
                       </div>

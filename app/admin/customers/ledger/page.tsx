@@ -1,10 +1,11 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { getAllCustomerBillingOverviews } from '@/lib/admin/get-customer-transactions'
 import CustomerBillingInteractive, {
   PaymentRow,
   CustomerSummary,
-  TabKey,
 } from './CustomerBillingInteractive'
+import { TAB_KEYS, matchesTab, type TabKey } from './ledger-filters'
 import {
   getCustomerDerivedStatus,
   getCustomerDerivedStatusMeta,
@@ -77,16 +78,7 @@ type BookingBankTransferSubmissionRow = {
 }
 
 function getTab(v?: string): TabKey {
-  const allowed: TabKey[] = [
-    'all',
-    'payment_required',
-    'manual_review',
-    'pending',
-    'paid',
-    'waived',
-    'cancelled',
-  ]
-  return allowed.includes((v ?? 'all') as TabKey) ? (v as TabKey) : 'all'
+  return TAB_KEYS.includes((v ?? 'all') as TabKey) ? ((v ?? 'all') as TabKey) : 'all'
 }
 
 export default async function CustomerBillingPage({
@@ -100,6 +92,10 @@ export default async function CustomerBillingPage({
   } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
+  // Billing overviews are loaded with the service role, so check the role here as well as in the layout.
+  const { data: viewer } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+  if (viewer?.role !== 'admin') redirect('/dashboard')
+
   const initialTab = getTab(searchParams.tab)
 
   const [
@@ -111,8 +107,8 @@ export default async function CustomerBillingPage({
     { data: allBookings },
     { data: allProfiles },
     { data: revenueRows },
-    { data: creditBalances },
     { data: checkoutBookings },
+    billingOverviews,
   ] = await Promise.all([
     supabase
       .from('booking_invoices')
@@ -153,13 +149,11 @@ export default async function CustomerBillingPage({
       .select('customer_id, booking_id, invoice_id, payment_method, entry_type, stripe_payment_intent_id, created_at, amount_cents')
       .order('created_at', { ascending: false }),
     supabase
-      .from('customer_credit_balances')
-      .select('customer_id, balance_cents'),
-    supabase
       .from('bookings')
       .select('booking_owner_user_id, status, checkout_lifecycle_status')
       .eq('booking_type', 'checkout')
       .not('booking_owner_user_id', 'is', null),
+    getAllCustomerBillingOverviews(),
   ])
 
   const allLedgerRows = (revenueRows ?? []) as Array<{
@@ -253,6 +247,7 @@ export default async function CustomerBillingPage({
       pic_name?: string | null
       owner_id: string | null
       flight_date?: string | null
+      flight_end?: string | null
       status: string
       checkout_status?: string | null
       aircraftDisplay?: string | null
@@ -271,6 +266,7 @@ export default async function CustomerBillingPage({
       pic_name: b.pic_name,
       owner_id: b.booking_owner_user_id,
       flight_date: b.scheduled_start,
+      flight_end: b.scheduled_end,
       status: b.status,
       checkout_status: b.checkout_lifecycle_status,
       aircraftDisplay: (ac?.display_name || ac?.registration || 'Cessna 172').replace(/^VH-[A-Z0-9]+\s*([·—\-–]\s*)?/i, '').trim() || 'Cessna 172',
@@ -383,6 +379,7 @@ export default async function CustomerBillingPage({
       aircraft: bkg?.aircraftDisplay,
       is_checkout: false,
       flight_date: bkg?.flight_date ?? null,
+      flight_end: bkg?.flight_end ?? null,
       paid_at: inv.paid_at || (inv.status === 'paid' ? inv.updated_at || inv.created_at : null),
       amount_cents: originalAmountCents,
       refund_cents: totalRefundCents > 0 ? totalRefundCents : undefined,
@@ -473,6 +470,7 @@ export default async function CustomerBillingPage({
       aircraft: bkg?.aircraftDisplay,
       is_checkout: true,
       flight_date: bkg?.flight_date ?? null,
+      flight_end: bkg?.flight_end ?? null,
       paid_at: inv.paid_at || (inv.status === 'paid' ? inv.created_at : null),
       amount_cents: amountCents,
       refund_cents: chkRefundCents > 0 ? chkRefundCents : undefined,
@@ -515,7 +513,8 @@ export default async function CustomerBillingPage({
       service_name: inv.is_block_time_overage ? 'Block Time Overage' : 'Flight Invoice',
       aircraft: bkg?.aircraftDisplay,
       is_checkout: false,
-      flight_date: inv.created_at,
+      flight_date: bkg?.flight_date ?? null,
+      flight_end: bkg?.flight_end ?? null,
       paid_at: inv.status === 'paid' ? inv.created_at : null,
       amount_cents: genTotalCents,
       refund_cents: genRefundCents > 0 ? genRefundCents : undefined,
@@ -557,37 +556,6 @@ export default async function CustomerBillingPage({
       .filter(Boolean),
   )
 
-  const totalPaidByCustomer = new Map<string, number>()
-  for (const row of revenueRows ?? []) {
-    if (!row.customer_id) continue
-    if (row.entry_type === 'refund') {
-      totalPaidByCustomer.set(
-        row.customer_id,
-        (totalPaidByCustomer.get(row.customer_id) ?? 0) - (row.amount_cents ?? 0),
-      )
-    } else {
-      totalPaidByCustomer.set(
-        row.customer_id,
-        (totalPaidByCustomer.get(row.customer_id) ?? 0) + (row.amount_cents ?? 0),
-      )
-    }
-  }
-
-  for (const r of paymentRows) {
-    if (r.status === 'paid' && r.ownerId) {
-      const current = totalPaidByCustomer.get(r.ownerId) ?? 0
-      const paidCents = r.net_amount_cents ?? r.amount_cents
-      if (current < paidCents) {
-        totalPaidByCustomer.set(r.ownerId, current + paidCents)
-      }
-    }
-  }
-
-  const creditBalanceByCustomer = new Map<string, number>()
-  for (const cb of creditBalances ?? []) {
-    creditBalanceByCustomer.set(cb.customer_id, cb.balance_cents ?? 0)
-  }
-
   const customerList: CustomerSummary[] = (allProfiles ?? [])
     .filter((c) => c.role === 'customer' || !c.role)
     .map((c) => {
@@ -597,16 +565,23 @@ export default async function CustomerBillingPage({
         hasCheckoutRequest: usersWithCheckoutRequests.has(c.id),
       })
       const statusMeta = getCustomerDerivedStatusMeta(derivedStatus)
+      const billing = billingOverviews?.get(c.id)
+      // "Payment Required" alone hides that the checkout itself was passed.
+      const statusLabel =
+        derivedStatus === 'payment_required' && billing?.passedCheckoutUnpaid
+          ? 'Checkout passed, payment due'
+          : statusMeta.label
       const name = c.full_name || [c.first_name, c.last_name].filter(Boolean).join(' ') || 'Customer'
 
       return {
         id: c.id,
         name,
         email: c.email || '—',
-        totalPaidCents: totalPaidByCustomer.get(c.id) ?? 0,
-        creditBalanceCents: creditBalanceByCustomer.get(c.id) ?? 0,
+        totalPaidCents: billing?.paidCents ?? 0,
+        unpaidCents: billing?.unpaidCents ?? 0,
+        reviewCents: billing?.reviewCents ?? 0,
         status: {
-          label: statusMeta.label,
+          label: statusLabel,
           tone: statusMeta.tone,
         },
       }
@@ -614,35 +589,16 @@ export default async function CustomerBillingPage({
 
   // Calculate high-level KPIs
   const totalCollected = paymentRows
-    .filter((r) => r.status === 'paid')
+    .filter((r) => matchesTab(r, 'paid'))
     .reduce((sum, r) => sum + (r.net_amount_cents ?? r.amount_cents), 0)
 
   const outstanding = paymentRows
-    .filter(
-      (r) =>
-        r.status === 'payment_required' ||
-        r.status === 'pending' ||
-        r.status === 'manual_review' ||
-        r.status === 'payment_review_pending',
-    )
+    .filter((r) => matchesTab(r, 'outstanding'))
     .reduce((sum, r) => sum + r.amount_cents, 0)
 
-  const manualReviewCount = paymentRows.filter(
-    (r) =>
-      r.status === 'manual_review' ||
-      r.status === 'payment_review_pending' ||
-      r.status === 'bank_transfer_pending_review' ||
-      Boolean(r.bank_submission_id),
-  ).length
+  const manualReviewCount = paymentRows.filter((r) => matchesTab(r, 'manual_review')).length
 
-  const waivedCount = paymentRows.filter(
-    (r) => r.status === 'waived' || r.status === 'admin_waived' || r.status === 'void',
-  ).length
-
-  const totalCredits = (creditBalances ?? []).reduce(
-    (sum, cb) => sum + Math.max(0, cb.balance_cents ?? 0),
-    0,
-  )
+  const waivedCount = paymentRows.filter((r) => matchesTab(r, 'waived')).length
 
   return (
     <div className="min-h-screen">
@@ -697,7 +653,7 @@ export default async function CustomerBillingPage({
             Customer Billing &amp; Settlement
           </h1>
           <p className="text-xs sm:text-sm text-blue-100/80 max-w-2xl leading-relaxed">
-            Real-time ledger tracking, bank transfer verification, automated Stripe reconciliations, and customer credit adjustments.
+            Real-time ledger tracking, bank transfer verification, and automated Stripe reconciliations.
           </p>
         </div>
       </section>
@@ -707,6 +663,7 @@ export default async function CustomerBillingPage({
         <CustomerBillingInteractive
           rows={paymentRows}
           customers={customerList}
+          customerTotalsFailed={billingOverviews === null}
           initialTab={initialTab}
           initialCustomerId={searchParams.customerId}
           initialQuery={searchParams.q ?? ''}
@@ -715,7 +672,6 @@ export default async function CustomerBillingPage({
             outstanding,
             manualReviewCount,
             waivedCount,
-            totalCredits,
           }}
         />
       </div>

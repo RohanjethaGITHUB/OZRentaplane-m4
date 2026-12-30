@@ -1,10 +1,13 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import Link from 'next/link'
-import { formatDateFromISO } from '@/lib/formatDateTime'
+import { formatDateFromISO, formatDateFromISOShort, formatTime12hFromISO } from '@/lib/formatDateTime'
+import { TAB_KEYS, matchesTab, missingValueLabel, type TabKey } from './ledger-filters'
+import FilterSelect from './FilterSelect'
 
-export type TabKey = 'all' | 'manual_review' | 'payment_required' | 'pending' | 'paid' | 'waived' | 'cancelled'
+const PAGE_SIZE = 10
+
 export type ViewMode = 'invoices' | 'customers'
 
 export type PaymentRow = {
@@ -19,6 +22,7 @@ export type PaymentRow = {
   aircraft?: string | null
   is_checkout?: boolean
   flight_date?: string | null
+  flight_end?: string | null
   paid_at?: string | null
   amount_cents: number
   refund_cents?: number | null
@@ -39,11 +43,71 @@ export type CustomerSummary = {
   name: string
   email: string
   totalPaidCents: number
-  creditBalanceCents: number
+  /** Invoiced and not paid yet. */
+  unpaidCents: number
+  /** Bank transfers waiting for an admin to review. */
+  reviewCents: number
   status: {
     label: string
     tone: 'blue' | 'amber' | 'orange' | 'emerald' | 'red' | 'slate' | 'indigo' | 'primary' | 'neutral' | 'success' | 'warning' | 'danger'
   }
+}
+
+type PaymentFilter = 'all' | 'paid' | 'due' | 'review' | 'none'
+type CustomerSort = 'paid_desc' | 'paid_asc' | 'due_desc' | 'name'
+
+const PAYMENT_FILTERS: { value: PaymentFilter; label: string }[] = [
+  { value: 'all', label: 'All payments' },
+  { value: 'paid', label: 'Has paid' },
+  { value: 'due', label: 'Payment due' },
+  { value: 'review', label: 'Awaiting review' },
+  { value: 'none', label: 'Never paid' },
+]
+
+const CUSTOMER_SORTS: { value: CustomerSort; label: string }[] = [
+  { value: 'paid_desc', label: 'Highest paid first' },
+  { value: 'paid_asc', label: 'Lowest paid first' },
+  { value: 'due_desc', label: 'Highest due first' },
+  { value: 'name', label: 'Name A to Z' },
+]
+
+function matchesPayment(c: CustomerSummary, filter: PaymentFilter): boolean {
+  if (filter === 'paid') return c.totalPaidCents > 0
+  if (filter === 'due') return c.unpaidCents > 0
+  if (filter === 'review') return c.reviewCents > 0
+  if (filter === 'none') return c.totalPaidCents <= 0
+  return true
+}
+
+function compareCustomers(a: CustomerSummary, b: CustomerSummary, sort: CustomerSort): number {
+  const byName = a.name.localeCompare(b.name)
+  if (sort === 'paid_desc') return b.totalPaidCents - a.totalPaidCents || byName
+  if (sort === 'paid_asc') return a.totalPaidCents - b.totalPaidCents || byName
+  if (sort === 'due_desc') return b.unpaidCents - a.unpaidCents || b.reviewCents - a.reviewCents || byName
+  return byName
+}
+
+function AmountDue({ customer }: { customer: CustomerSummary }) {
+  return (
+    <>
+      <span className={`block text-sm font-bold ${customer.unpaidCents > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+        {formatCurrency(customer.unpaidCents)}
+      </span>
+      {customer.reviewCents > 0 && (
+        <span className="block text-[11px] font-semibold text-amber-700">
+          {formatCurrency(customer.reviewCents)} in review
+        </span>
+      )}
+    </>
+  )
+}
+
+const STATUS_DOTS: Record<string, string> = {
+  emerald: 'bg-emerald-500',
+  amber: 'bg-amber-500',
+  orange: 'bg-amber-500',
+  blue: 'bg-blue-500',
+  red: 'bg-rose-500',
 }
 
 function formatCurrency(cents: number) {
@@ -53,6 +117,74 @@ function formatCurrency(cents: number) {
 function cleanAircraftName(aircraft?: string | null): string {
   if (!aircraft) return 'Cessna 172'
   return aircraft.replace(/^VH-[A-Z0-9]+\s*([·—\-–]\s*)?/i, '').trim() || 'Cessna 172'
+}
+
+function getPaidAtText(r: PaymentRow): string {
+  const paidIso =
+    r.status === 'paid' ? r.paid_at || r.updated || r.created : r.status === 'settled' ? r.paid_at : null
+  return paidIso ? formatDateFromISO(paidIso) : missingValueLabel(r.status)
+}
+
+function getFlightDateText(r: PaymentRow): string {
+  return r.flight_date ? formatDateFromISO(r.flight_date) : 'Pending'
+}
+
+/** Sydney time range, e.g. "10:00 AM – 12:00 PM". Adds the end date when the booking runs past midnight. */
+function getFlightTimeText(r: PaymentRow): string | null {
+  if (!r.flight_date) return null
+  const start = formatTime12hFromISO(r.flight_date)
+  if (!r.flight_end) return start
+  const sameDay = formatDateFromISO(r.flight_date) === formatDateFromISO(r.flight_end)
+  const endDate = sameDay ? '' : `${formatDateFromISOShort(r.flight_end)}, `
+  return `${start} – ${endDate}${formatTime12hFromISO(r.flight_end)}`
+}
+
+function Pager({
+  page,
+  total,
+  noun,
+  onChange,
+}: {
+  page: number
+  total: number
+  noun: string
+  onChange: (page: number) => void
+}) {
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const start = (page - 1) * PAGE_SIZE
+  const buttonClass =
+    'rounded-full border border-[#152d5a]/15 bg-white px-3 py-1.5 font-semibold text-[#152d5a] transition-colors hover:bg-[#f0f6ff] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white'
+
+  return (
+    <nav
+      aria-label={`${noun} pages`}
+      className="px-5 py-3 border-t border-[var(--admin-divider)] bg-slate-50/50 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500"
+    >
+      <span>
+        {total === 0 ? `Showing 0 ${noun}` : `Showing ${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total} ${noun}`}
+      </span>
+      {pageCount > 1 && (
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={() => onChange(page - 1)} disabled={page === 1} className={buttonClass}>
+            Previous
+          </button>
+          <span className="tabular-nums">Page {page} of {pageCount}</span>
+          <button type="button" onClick={() => onChange(page + 1)} disabled={page === pageCount} className={buttonClass}>
+            Next
+          </button>
+        </div>
+      )}
+    </nav>
+  )
+}
+
+/** A payment method is only known once the customer has paid or submitted a transfer. */
+function hasPaymentMethod(r: PaymentRow): boolean {
+  return (
+    r.status !== 'payment_required' &&
+    r.status !== 'pending' &&
+    !['', 'none', 'waived', '—', '-'].includes(String(r.method || '').toLowerCase())
+  )
 }
 
 function LedgerStatusBadge({ status, href }: { status: string; href?: string }) {
@@ -203,10 +335,6 @@ function ClearanceStatusBadge({ status }: { status: { label: string; tone: strin
 function LedgerMethodBadge({ method }: { method: string }) {
   const m = String(method || '').toLowerCase()
 
-  if (!m || m === 'none' || m === 'waived' || m === '—' || m === '-') {
-    return <span className="text-xs text-slate-400 font-medium">—</span>
-  }
-
   if (m === 'card' || m === 'stripe') {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#152d5a] bg-blue-50/80 px-2.5 py-1 rounded-lg border border-blue-200/60 shrink-0">
@@ -271,6 +399,7 @@ function LedgerMethodBadge({ method }: { method: string }) {
 export default function CustomerBillingInteractive({
   rows,
   customers,
+  customerTotalsFailed = false,
   initialTab = 'all',
   initialCustomerId,
   initialQuery = '',
@@ -278,6 +407,7 @@ export default function CustomerBillingInteractive({
 }: {
   rows: PaymentRow[]
   customers: CustomerSummary[]
+  customerTotalsFailed?: boolean
   initialTab?: TabKey
   initialCustomerId?: string
   initialQuery?: string
@@ -286,11 +416,13 @@ export default function CustomerBillingInteractive({
     outstanding: number
     manualReviewCount: number
     waivedCount: number
-    totalCredits: number
   }
 }) {
   const [viewMode, setViewMode] = useState<ViewMode>('invoices')
   const [activeTab, setActiveTab] = useState<TabKey>(initialTab)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all')
+  const [customerSort, setCustomerSort] = useState<CustomerSort>('paid_desc')
   const [searchQuery, setSearchQuery] = useState(initialQuery)
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerSummary | null>(() => {
     if (initialCustomerId) {
@@ -307,57 +439,13 @@ export default function CustomerBillingInteractive({
 
   // Filtered Rows for Invoices Table
   const tabCounts = useMemo(() => {
-    const counts: Record<TabKey, number> = {
-      all: rows.length,
-      manual_review: 0,
-      payment_required: 0,
-      pending: 0,
-      paid: 0,
-      waived: 0,
-      cancelled: 0,
-    }
-
-    for (const r of rows) {
-      if (
-        r.status === 'payment_review_pending' ||
-        r.status === 'bank_transfer_pending_review' ||
-        r.status === 'manual_review' ||
-        Boolean(r.bank_submission_id)
-      ) {
-        counts.manual_review++
-      }
-      if (r.status === 'payment_required') counts.payment_required++
-      if (r.status === 'pending') counts.pending++
-      if (r.status === 'paid') counts.paid++
-      if (r.status === 'waived' || r.status === 'admin_waived' || r.status === 'void') counts.waived++
-      if (r.status === 'cancelled') counts.cancelled++
-    }
-
+    const counts = {} as Record<TabKey, number>
+    for (const key of TAB_KEYS) counts[key] = rows.filter((r) => matchesTab(r, key)).length
     return counts
   }, [rows])
 
   const filteredRows = useMemo(() => {
-    let result = rows
-
-    if (activeTab === 'manual_review') {
-      result = result.filter(
-        (r) =>
-          r.status === 'payment_review_pending' ||
-          r.status === 'bank_transfer_pending_review' ||
-          r.status === 'manual_review' ||
-          Boolean(r.bank_submission_id),
-      )
-    } else if (activeTab === 'payment_required') {
-      result = result.filter((r) => r.status === 'payment_required')
-    } else if (activeTab === 'pending') {
-      result = result.filter((r) => r.status === 'pending')
-    } else if (activeTab === 'paid') {
-      result = result.filter((r) => r.status === 'paid')
-    } else if (activeTab === 'waived') {
-      result = result.filter((r) => r.status === 'waived' || r.status === 'admin_waived' || r.status === 'void')
-    } else if (activeTab === 'cancelled') {
-      result = result.filter((r) => r.status === 'cancelled')
-    }
+    let result = rows.filter((r) => matchesTab(r, activeTab))
 
     const query = searchQuery.trim().toLowerCase()
     if (query) {
@@ -378,11 +466,103 @@ export default function CustomerBillingInteractive({
   // Filtered Customers
   const filteredCustomers = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
-    if (!query) return customers
-    return customers.filter(
-      (c) => c.name.toLowerCase().includes(query) || c.email.toLowerCase().includes(query),
-    )
-  }, [customers, searchQuery])
+    return customers
+      .filter(
+        (c) =>
+          (statusFilter === 'all' || c.status.label === statusFilter) &&
+          matchesPayment(c, paymentFilter) &&
+          (!query || c.name.toLowerCase().includes(query) || c.email.toLowerCase().includes(query)),
+      )
+      .sort((a, b) => compareCustomers(a, b, customerSort))
+  }, [customers, searchQuery, statusFilter, paymentFilter, customerSort])
+
+  // Only offer statuses that at least one customer has
+  const statusOptions = useMemo(() => {
+    const byLabel = new Map<string, { count: number; tone: string }>()
+    for (const { status } of customers) {
+      byLabel.set(status.label, { count: (byLabel.get(status.label)?.count ?? 0) + 1, tone: status.tone })
+    }
+    return [
+      { value: 'all', label: 'All statuses', count: customers.length },
+      ...Array.from(byLabel, ([label, { count, tone }]) => ({
+        value: label,
+        label,
+        count,
+        dotClass: STATUS_DOTS[tone] ?? 'bg-slate-400',
+      })).sort((a, b) => a.label.localeCompare(b.label)),
+    ]
+  }, [customers])
+  const paymentOptions = useMemo(
+    () => PAYMENT_FILTERS.map((o) => ({ ...o, count: customers.filter((c) => matchesPayment(c, o.value)).length })),
+    [customers],
+  )
+  const hasCustomerFilters = statusFilter !== 'all' || paymentFilter !== 'all'
+
+  const [page, setPage] = useState(1)
+  useEffect(() => {
+    setPage(1)
+  }, [viewMode, activeTab, searchQuery, statusFilter, paymentFilter, customerSort])
+
+  // The list can shrink after a refresh, so never stay on a page that no longer exists
+  const listLength = viewMode === 'invoices' ? filteredRows.length : filteredCustomers.length
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(listLength / PAGE_SIZE)))
+  const pageStart = (currentPage - 1) * PAGE_SIZE
+  const pageRows = filteredRows.slice(pageStart, pageStart + PAGE_SIZE)
+  const pageCustomers = filteredCustomers.slice(pageStart, pageStart + PAGE_SIZE)
+
+  const customersEmptyText = 'No customers match your search or filters'
+
+  // KPI cards act as filters for the list below; clicking the active card clears it
+  const showInvoices = (tab: TabKey) => {
+    const isActive = viewMode === 'invoices' && activeTab === tab
+    setViewMode('invoices')
+    setSearchQuery('')
+    setActiveTab(isActive ? 'all' : tab)
+  }
+
+  const invoiceKpi = (tab: TabKey) => ({
+    active: viewMode === 'invoices' && activeTab === tab,
+    onClick: () => showInvoices(tab),
+  })
+
+  const kpiCards = [
+    {
+      label: 'Total Collected',
+      value: formatCurrency(metrics.totalCollected),
+      hint: 'Settled invoices & payments',
+      icon: 'payments',
+      iconClass: 'bg-emerald-500/15 text-emerald-700 border-emerald-400/30',
+      valueClass: 'text-emerald-600',
+      ...invoiceKpi('paid'),
+    },
+    {
+      label: 'Outstanding',
+      value: formatCurrency(metrics.outstanding),
+      hint: 'Awaiting payment',
+      icon: 'pending_actions',
+      iconClass: 'bg-amber-500/15 text-amber-700 border-amber-400/30',
+      valueClass: 'text-amber-600',
+      ...invoiceKpi('outstanding'),
+    },
+    {
+      label: 'Manual Review',
+      value: metrics.manualReviewCount,
+      hint: 'Pending transfer review',
+      icon: 'fact_check',
+      iconClass: 'bg-blue-500/15 text-blue-700 border-blue-400/30',
+      valueClass: 'text-[#152d5a]',
+      ...invoiceKpi('manual_review'),
+    },
+    {
+      label: 'Waived Payments',
+      value: metrics.waivedCount,
+      hint: 'Settled via waiver',
+      icon: 'assignment_turned_in',
+      iconClass: 'bg-purple-500/15 text-purple-700 border-purple-400/30',
+      valueClass: 'text-purple-900',
+      ...invoiceKpi('waived'),
+    },
+  ]
 
   // Selected customer payments list for modal
   const selectedCustomerPayments = useMemo(() => {
@@ -413,86 +593,33 @@ export default function CustomerBillingInteractive({
       )}
 
       {/* 1. Top KPI Summary Cards (Glassmorphism responsive cards) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-4">
-        {/* Total Collected */}
-        <div className="backdrop-blur-xl bg-white/85 hover:bg-white/95 rounded-2xl p-3.5 sm:p-5 border border-white/80 shadow-[0_16px_40px_rgba(8,20,50,0.12)] ring-1 ring-slate-900/5 transition-all duration-300 hover:-translate-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">Total Collected</span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-500/15 text-emerald-700 flex items-center justify-center border border-emerald-400/30 shrink-0">
-              <span className="material-symbols-outlined text-[16px] sm:text-[18px]">payments</span>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        {kpiCards.map((kpi) => (
+          <button
+            key={kpi.label}
+            type="button"
+            onClick={kpi.onClick}
+            aria-pressed={kpi.active}
+            className={`text-left backdrop-blur-xl rounded-2xl p-3.5 sm:p-5 border shadow-[0_16px_40px_rgba(8,20,50,0.12)] transition-all duration-300 hover:-translate-y-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1a4fd6] ${
+              kpi.active
+                ? 'bg-white border-[#1a4fd6] ring-2 ring-[#1a4fd6]'
+                : 'bg-white/85 hover:bg-white/95 border-white/80 ring-1 ring-slate-900/5'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">{kpi.label}</span>
+              <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border shrink-0 ${kpi.iconClass}`}>
+                <span className="material-symbols-outlined text-[16px] sm:text-[18px]">{kpi.icon}</span>
+              </div>
             </div>
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-3xl font-extrabold text-emerald-600 tracking-tight block truncate">
-              {formatCurrency(metrics.totalCollected)}
-            </span>
-            <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-medium truncate">Settled invoices &amp; payments</p>
-          </div>
-        </div>
-
-        {/* Outstanding */}
-        <div className="backdrop-blur-xl bg-white/85 hover:bg-white/95 rounded-2xl p-3.5 sm:p-5 border border-white/80 shadow-[0_16px_40px_rgba(8,20,50,0.12)] ring-1 ring-slate-900/5 transition-all duration-300 hover:-translate-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">Outstanding</span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-amber-500/15 text-amber-700 flex items-center justify-center border border-amber-400/30 shrink-0">
-              <span className="material-symbols-outlined text-[16px] sm:text-[18px]">pending_actions</span>
+            <div className="mt-2">
+              <span className={`text-lg sm:text-3xl font-extrabold tracking-tight block truncate ${kpi.valueClass}`}>
+                {kpi.value}
+              </span>
+              <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-medium truncate">{kpi.hint}</p>
             </div>
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-3xl font-extrabold text-amber-600 tracking-tight block truncate">
-              {formatCurrency(metrics.outstanding)}
-            </span>
-            <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-medium truncate">Awaiting payment</p>
-          </div>
-        </div>
-
-        {/* Manual Review */}
-        <div className="backdrop-blur-xl bg-white/85 hover:bg-white/95 rounded-2xl p-3.5 sm:p-5 border border-white/80 shadow-[0_16px_40px_rgba(8,20,50,0.12)] ring-1 ring-slate-900/5 transition-all duration-300 hover:-translate-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">Manual Review</span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-500/15 text-blue-700 flex items-center justify-center border border-blue-400/30 shrink-0">
-              <span className="material-symbols-outlined text-[16px] sm:text-[18px]">fact_check</span>
-            </div>
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-3xl font-extrabold text-[#152d5a] tracking-tight block">
-              {metrics.manualReviewCount}
-            </span>
-            <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-medium truncate">Pending transfer review</p>
-          </div>
-        </div>
-
-        {/* Customer Credits */}
-        <div className="backdrop-blur-xl bg-white/85 hover:bg-white/95 rounded-2xl p-3.5 sm:p-5 border border-white/80 shadow-[0_16px_40px_rgba(8,20,50,0.12)] ring-1 ring-slate-900/5 transition-all duration-300 hover:-translate-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">Customer Credits</span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-indigo-500/15 text-indigo-700 flex items-center justify-center border border-indigo-400/30 shrink-0">
-              <span className="material-symbols-outlined text-[16px] sm:text-[18px]">account_balance_wallet</span>
-            </div>
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-3xl font-extrabold text-indigo-700 tracking-tight block truncate">
-              {formatCurrency(metrics.totalCredits)}
-            </span>
-            <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-medium truncate">Prepaid balance</p>
-          </div>
-        </div>
-
-        {/* Waived Payments */}
-        <div className="backdrop-blur-xl bg-white/85 hover:bg-white/95 rounded-2xl p-3.5 sm:p-5 border border-white/80 shadow-[0_16px_40px_rgba(8,20,50,0.12)] ring-1 ring-slate-900/5 transition-all duration-300 hover:-translate-y-1 col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">Waived Payments</span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-purple-500/15 text-purple-700 flex items-center justify-center border border-purple-400/30 shrink-0">
-              <span className="material-symbols-outlined text-[16px] sm:text-[18px]">assignment_turned_in</span>
-            </div>
-          </div>
-          <div className="mt-2">
-            <span className="text-lg sm:text-3xl font-extrabold text-purple-900 tracking-tight block">
-              {metrics.waivedCount}
-            </span>
-            <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-medium truncate">Settled via waiver</p>
-          </div>
-        </div>
+          </button>
+        ))}
       </div>
 
       {/* 2. Action Header: Search, View Switcher & Action Buttons */}
@@ -561,6 +688,7 @@ export default function CustomerBillingInteractive({
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none border-t border-slate-100 pt-3 -mx-1 px-1">
             {[
               { key: 'all' as const, label: 'All', count: tabCounts.all, highlight: false },
+              { key: 'outstanding' as const, label: 'Outstanding', count: tabCounts.outstanding, highlight: false },
               {
                 key: 'manual_review' as const,
                 label: 'Manual Review',
@@ -604,6 +732,27 @@ export default function CustomerBillingInteractive({
             })}
           </div>
         )}
+
+        {/* Filters (only in Customer Accounts view) */}
+        {viewMode === 'customers' && (
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3 border-t border-slate-100 pt-3 sm:flex sm:flex-wrap sm:items-end">
+            <FilterSelect label="Clearance status" value={statusFilter} options={statusOptions} onChange={setStatusFilter} />
+            <FilterSelect label="Payments" value={paymentFilter} options={paymentOptions} onChange={setPaymentFilter} />
+            <FilterSelect label="Sort by" value={customerSort} options={CUSTOMER_SORTS} onChange={setCustomerSort} />
+            {hasCustomerFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all')
+                  setPaymentFilter('all')
+                }}
+                className="rounded-xl px-3 py-2 text-xs font-semibold text-[#1a4fd6] hover:bg-blue-50"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 3. Primary Content: Invoices Table OR Customer Accounts */}
@@ -615,19 +764,20 @@ export default function CustomerBillingInteractive({
             <table className="w-full text-left text-xs whitespace-nowrap min-w-[840px]">
               <thead className="border-b border-[var(--admin-divider)] bg-[var(--admin-table-header-bg)] text-[var(--admin-text-muted)]">
                 <tr>
-                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Customer</th>
-                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Flight Type</th>
-                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Paid At</th>
-                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Amount</th>
-                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Payment Status</th>
-                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Method</th>
-                  <th className="px-5 py-4 text-center font-semibold uppercase tracking-wider text-[11px]">Actions</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Customer</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Flight Date</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Flight Type</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Paid At</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Amount</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Payment Status</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Method</th>
+                  <th className="px-2.5 first:pl-5 last:pr-5 py-4 text-center font-semibold uppercase tracking-wider text-[11px] whitespace-normal">Download Invoice</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--admin-divider)]">
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-5 py-14 text-center text-slate-400">
+                    <td colSpan={8} className="px-5 py-14 text-center text-slate-400">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <span className="material-symbols-outlined text-4xl text-slate-300">receipt_long</span>
                         <p className="font-semibold text-slate-700 text-sm">No payment records found</p>
@@ -636,32 +786,22 @@ export default function CustomerBillingInteractive({
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map((r) => {
+                  pageRows.map((r) => {
                     const isSettled = ['paid', 'settled', 'waived'].includes(r.status)
                     const invoiceDownloadUrl = isSettled
                       ? (r.bookingId ? `/dashboard/bookings/${r.bookingId}/invoice` : r.pdf_url ?? null)
                       : null
 
-                    const paidAtDisplay =
-                      r.status === 'paid'
-                        ? r.paid_at
-                          ? formatDateFromISO(r.paid_at)
-                          : r.updated
-                          ? formatDateFromISO(r.updated)
-                          : r.created
-                          ? formatDateFromISO(r.created)
-                          : '—'
-                        : '—'
 
                     return (
                       <tr key={r.id} className="hover:bg-slate-50/70 transition-colors group">
                         {/* Customer */}
-                        <td className="px-5 py-4 font-medium text-[var(--admin-text)]">
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4 font-medium text-[var(--admin-text)]">
                           <div className="flex items-center gap-3">
                             <div className="w-8 h-8 rounded-full bg-[#1a4fd6]/10 text-[#1a4fd6] flex items-center justify-center font-bold text-xs shrink-0">
                               {r.customer.trim().charAt(0).toUpperCase() || 'C'}
                             </div>
-                            <div className="min-w-0 max-w-[170px] lg:max-w-[220px]">
+                            <div className="min-w-0 max-w-[150px]">
                               {r.ownerId ? (
                                 <Link
                                   href={`/admin/users/${r.ownerId}`}
@@ -678,8 +818,18 @@ export default function CustomerBillingInteractive({
                           </div>
                         </td>
 
+                        {/* Flight Date */}
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4 text-xs text-slate-600 font-medium">
+                          {getFlightDateText(r)}
+                          {r.flight_date && (
+                            <span className="text-[11px] text-slate-400 block whitespace-normal max-w-[125px]">
+                              {getFlightTimeText(r)}
+                            </span>
+                          )}
+                        </td>
+
                         {/* Flight Type (Icon + Name, No booking reference) */}
-                        <td className="px-5 py-4">
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4">
                           <div className="flex items-center gap-2.5">
                             <div
                               className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
@@ -706,16 +856,16 @@ export default function CustomerBillingInteractive({
                         </td>
 
                         {/* Paid At Date */}
-                        <td className="px-5 py-4 text-xs text-slate-600 font-medium">
-                          {paidAtDisplay}
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4 text-xs text-slate-600 font-medium">
+                          {getPaidAtText(r)}
                         </td>
 
                         {/* Amount */}
-                        <td className="px-5 py-4 text-xs sm:text-sm">
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4 text-xs sm:text-sm">
                           {r.refund_cents && r.refund_cents > 0 ? (
                             <div className="flex flex-col">
                               <span className="font-bold text-[#152d5a]">{formatCurrency(r.net_amount_cents ?? (r.amount_cents - r.refund_cents))}</span>
-                              <div className="flex items-center gap-1.5 mt-0.5">
+                              <div className="flex flex-col items-start gap-0.5 mt-0.5">
                                 <span className="text-[11px] line-through text-slate-400 font-normal">{formatCurrency(r.amount_cents)}</span>
                                 <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-1.5 py-0.2 rounded whitespace-nowrap">
                                   (-{formatCurrency(r.refund_cents)} refund)
@@ -728,21 +878,21 @@ export default function CustomerBillingInteractive({
                         </td>
 
                         {/* Payment Status */}
-                        <td className="px-5 py-4">
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4">
                           <LedgerStatusBadge status={r.status} href={r.href} />
                         </td>
 
                         {/* Method */}
-                        <td className="px-5 py-4">
-                          {r.status === 'payment_required' || r.status === 'pending' ? (
-                            <span className="text-slate-400 text-xs font-medium">—</span>
-                          ) : (
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4">
+                          {hasPaymentMethod(r) ? (
                             <LedgerMethodBadge method={r.method} />
+                          ) : (
+                            <span className="text-slate-500 text-xs font-medium">{missingValueLabel(r.status)}</span>
                           )}
                         </td>
 
                         {/* Actions: Download Invoice Centered */}
-                        <td className="px-5 py-4 text-center">
+                        <td className="px-2.5 first:pl-5 last:pr-5 py-4 text-center">
                           <div className="flex items-center justify-center">
                             {invoiceDownloadUrl ? (
                               <a
@@ -753,10 +903,10 @@ export default function CustomerBillingInteractive({
                                 title="Download Invoice"
                               >
                                 <span className="material-symbols-outlined text-[15px]">download</span>
-                                Download Invoice
+                                Download
                               </a>
                             ) : (
-                              <span className="text-slate-400 text-xs">—</span>
+                              <span className="text-slate-500 text-xs font-medium">{missingValueLabel(r.status)}</span>
                             )}
                           </div>
                         </td>
@@ -769,33 +919,23 @@ export default function CustomerBillingInteractive({
           </div>
 
           {/* Mobile Card List View (Matching Customer Billing Style) */}
-          <div className="block md:hidden divide-y divide-slate-100 bg-white">
+          <div className="space-y-3 bg-[#e6edf7] p-2.5 md:hidden">
             {filteredRows.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 px-4">
+              <div className="rounded-2xl bg-white py-12 text-center text-slate-400 px-4">
                 <span className="material-symbols-outlined text-4xl text-slate-300 mb-1">receipt_long</span>
                 <p className="font-semibold text-slate-700 text-sm">No payment records found</p>
                 <p className="text-xs text-slate-400 mt-0.5">Try adjusting your filters or search query.</p>
               </div>
             ) : (
-              filteredRows.map((r) => {
+              pageRows.map((r) => {
                 const isSettled = ['paid', 'settled', 'waived'].includes(r.status)
                 const invoiceDownloadUrl = isSettled
                   ? (r.bookingId ? `/dashboard/bookings/${r.bookingId}/invoice` : r.pdf_url ?? null)
                   : null
 
-                const paidAtDisplay =
-                  r.status === 'paid'
-                    ? r.paid_at
-                      ? formatDateFromISO(r.paid_at)
-                      : r.updated
-                      ? formatDateFromISO(r.updated)
-                      : r.created
-                      ? formatDateFromISO(r.created)
-                      : '—'
-                    : '—'
 
                 return (
-                  <div key={r.id} className="p-4 space-y-3 hover:bg-slate-50/60 transition-colors">
+                  <div key={r.id} className="rounded-2xl border border-[#152d5a]/15 bg-white p-3.5 space-y-3 shadow-[0_2px_8px_rgba(21,45,90,0.10)]">
                     {/* Top Row: Customer info + Status Badge */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -852,7 +992,7 @@ export default function CustomerBillingInteractive({
                             <span className="font-extrabold text-sm text-[#152d5a] block">
                               {formatCurrency(r.net_amount_cents ?? (r.amount_cents - r.refund_cents))}
                             </span>
-                            <div className="flex items-center gap-1 mt-0.5">
+                            <div className="flex flex-col items-end gap-0.5 mt-0.5">
                               <span className="text-[11px] line-through text-slate-400">
                                 {formatCurrency(r.amount_cents)}
                               </span>
@@ -869,21 +1009,32 @@ export default function CustomerBillingInteractive({
                       </div>
                     </div>
 
-                    {/* Metadata: Paid At & Method */}
-                    <div className="grid grid-cols-2 gap-2 text-xs pt-1">
-                      <div>
-                        <span className="text-slate-400 text-[10px] block uppercase font-bold">Paid At</span>
-                        <span className="text-slate-700 font-medium text-xs">{paidAtDisplay}</span>
+                    {/* Metadata: Flight Date, Paid At & Method */}
+                    <dl className="space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="shrink-0 text-slate-500">Flight date</dt>
+                        <dd className="text-right font-medium text-slate-700">
+                          {getFlightDateText(r)}
+                          {r.flight_date && (
+                            <span className="block text-[11px] font-normal text-slate-500">{getFlightTimeText(r)}</span>
+                          )}
+                        </dd>
                       </div>
-                      <div>
-                        <span className="text-slate-400 text-[10px] block uppercase font-bold mb-0.5">Method</span>
-                        {r.status === 'payment_required' || r.status === 'pending' ? (
-                          <span className="text-slate-400 text-xs font-medium">—</span>
-                        ) : (
-                          <LedgerMethodBadge method={r.method} />
-                        )}
+                      <div className="flex items-start justify-between gap-3">
+                        <dt className="shrink-0 text-slate-500">Paid at</dt>
+                        <dd className="text-right font-medium text-slate-700">{getPaidAtText(r)}</dd>
                       </div>
-                    </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <dt className="shrink-0 text-slate-500">Method</dt>
+                        <dd className="whitespace-nowrap">
+                          {hasPaymentMethod(r) ? (
+                            <LedgerMethodBadge method={r.method} />
+                          ) : (
+                            <span className="font-medium text-slate-500">{missingValueLabel(r.status)}</span>
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
 
                     {/* Action Download Button */}
                     {invoiceDownloadUrl && (
@@ -905,16 +1056,16 @@ export default function CustomerBillingInteractive({
             )}
           </div>
 
-          {/* Footer Count */}
-          <div className="px-5 py-3 border-t border-[var(--admin-divider)] bg-slate-50/50 flex items-center justify-between text-xs text-slate-500">
-            <span>
-              Showing {filteredRows.length} of {rows.length} records
-            </span>
-          </div>
+          <Pager page={currentPage} total={filteredRows.length} noun="records" onChange={setPage} />
         </div>
       ) : (
-        /* Customer Accounts & Credit Balances View */
+        /* Customer Accounts View */
         <div className="rounded-2xl border border-[var(--admin-border)] bg-[var(--admin-card-bg)] shadow-sm overflow-hidden">
+          {customerTotalsFailed && (
+            <p className="border-b border-red-200 bg-red-50 px-5 py-3 text-xs font-semibold text-red-700">
+              Payment totals could not be loaded, so the amounts below are not correct. Please refresh the page.
+            </p>
+          )}
           {/* Desktop Table View */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs whitespace-nowrap min-w-[760px]">
@@ -922,7 +1073,7 @@ export default function CustomerBillingInteractive({
                 <tr>
                   <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Customer</th>
                   <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Cumulative Paid</th>
-                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Prepaid Credit Balance</th>
+                  <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Amount Due</th>
                   <th className="px-5 py-4 font-semibold uppercase tracking-wider text-[11px]">Clearance Status</th>
                   <th className="px-5 py-4 text-center font-semibold uppercase tracking-wider text-[11px]">Actions</th>
                 </tr>
@@ -931,11 +1082,11 @@ export default function CustomerBillingInteractive({
                 {filteredCustomers.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-5 py-14 text-center text-slate-400">
-                      <p className="font-semibold text-slate-700 text-sm">No customers matched your search</p>
+                      <p className="font-semibold text-slate-700 text-sm">{customersEmptyText}</p>
                     </td>
                   </tr>
                 ) : (
-                  filteredCustomers.map((cust) => (
+                  pageCustomers.map((cust) => (
                     <tr key={cust.id} className="hover:bg-slate-50/70 transition-colors group">
                       {/* Customer Info */}
                       <td className="px-5 py-4">
@@ -961,15 +1112,9 @@ export default function CustomerBillingInteractive({
                         {formatCurrency(cust.totalPaidCents)}
                       </td>
 
-                      {/* Credit Balance */}
+                      {/* Amount Due */}
                       <td className="px-5 py-4">
-                        <span
-                          className={`font-bold text-xs sm:text-sm ${
-                            cust.creditBalanceCents > 0 ? 'text-indigo-700 font-extrabold' : 'text-slate-600'
-                          }`}
-                        >
-                          {formatCurrency(cust.creditBalanceCents)}
-                        </span>
+                        <AmountDue customer={cust} />
                       </td>
 
                       {/* Clearance Status */}
@@ -999,17 +1144,17 @@ export default function CustomerBillingInteractive({
           </div>
 
           {/* Mobile Card List View */}
-          <div className="block md:hidden divide-y divide-slate-100 bg-white">
+          <div className="space-y-3 bg-[#e6edf7] p-2.5 md:hidden">
             {filteredCustomers.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 px-4">
-                <p className="font-semibold text-slate-700 text-sm">No customers matched your search</p>
+              <div className="rounded-2xl bg-white py-12 text-center text-slate-400 px-4">
+                <p className="font-semibold text-slate-700 text-sm">{customersEmptyText}</p>
               </div>
             ) : (
-              filteredCustomers.map((cust) => (
-                <div key={cust.id} className="p-4 space-y-3 hover:bg-slate-50/60 transition-colors">
+              pageCustomers.map((cust) => (
+                <div key={cust.id} className="rounded-2xl border border-[#152d5a]/15 bg-white p-3.5 space-y-3 shadow-[0_2px_8px_rgba(21,45,90,0.10)]">
                   {/* Customer Top Header */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex flex-col items-start gap-2 min-[480px]:flex-row min-[480px]:justify-between">
+                    <div className="flex max-w-full items-center gap-2.5 min-w-0">
                       <div className="w-8 h-8 rounded-full bg-[#152d5a]/10 text-[#152d5a] flex items-center justify-center font-bold text-xs shrink-0">
                         {cust.name.trim().charAt(0).toUpperCase() || 'C'}
                       </div>
@@ -1035,14 +1180,8 @@ export default function CustomerBillingInteractive({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block uppercase font-bold">Prepaid Credits</span>
-                      <span
-                        className={`font-extrabold text-sm block ${
-                          cust.creditBalanceCents > 0 ? 'text-indigo-700' : 'text-slate-700'
-                        }`}
-                      >
-                        {formatCurrency(cust.creditBalanceCents)}
-                      </span>
+                      <span className="text-slate-400 text-[10px] block uppercase font-bold">Amount Due</span>
+                      <AmountDue customer={cust} />
                     </div>
                   </div>
 
@@ -1060,10 +1199,7 @@ export default function CustomerBillingInteractive({
             )}
           </div>
 
-          {/* Footer Count */}
-          <div className="px-5 py-3 border-t border-[var(--admin-divider)] bg-slate-50/50 flex items-center justify-between text-xs text-slate-500">
-            <span>Showing {filteredCustomers.length} customers</span>
-          </div>
+          <Pager page={currentPage} total={filteredCustomers.length} noun="customers" onChange={setPage} />
         </div>
       )}
 
@@ -1125,11 +1261,9 @@ export default function CustomerBillingInteractive({
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
-                    Credit Balance
+                    Amount Due
                   </span>
-                  <span className="text-base sm:text-xl font-extrabold text-[#152d5a] tracking-tight block truncate">
-                    {formatCurrency(selectedCustomer.creditBalanceCents)}
-                  </span>
+                  <AmountDue customer={selectedCustomer} />
                 </div>
                 <div className="col-span-2 sm:col-span-1 border-t sm:border-t-0 pt-2 sm:pt-0 border-blue-100">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
@@ -1161,13 +1295,6 @@ export default function CustomerBillingInteractive({
                         ? (p.bookingId ? `/dashboard/bookings/${p.bookingId}/invoice` : p.pdf_url ?? null)
                         : null
 
-                      const pDate = p.paid_at
-                        ? formatDateFromISO(p.paid_at)
-                        : p.updated
-                        ? formatDateFromISO(p.updated)
-                        : p.created
-                        ? formatDateFromISO(p.created)
-                        : '—'
 
                       return (
                         <div
@@ -1227,9 +1354,11 @@ export default function CustomerBillingInteractive({
                           {/* Middle Row: Meta details with clear visible divider */}
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200 text-[11px] text-slate-500">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span>Paid: <strong className="text-slate-700 font-medium">{pDate}</strong></span>
+                              <span>Flight: <strong className="text-slate-700 font-medium">{getFlightDateText(p)}{p.flight_date ? `, ${getFlightTimeText(p)}` : ''}</strong></span>
                               <span>·</span>
-                              <span>Method: <strong className="text-slate-700 font-medium">{p.status === 'payment_required' || p.status === 'pending' ? '—' : p.method.replace(/_/g, ' ')}</strong></span>
+                              <span>Paid: <strong className="text-slate-700 font-medium">{getPaidAtText(p)}</strong></span>
+                              <span>·</span>
+                              <span>Method: <strong className="text-slate-700 font-medium">{hasPaymentMethod(p) ? p.method.replace(/_/g, ' ') : missingValueLabel(p.status)}</strong></span>
                               {p.bank_reference && (
                                 <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[10px]">
                                   Ref: {p.bank_reference}

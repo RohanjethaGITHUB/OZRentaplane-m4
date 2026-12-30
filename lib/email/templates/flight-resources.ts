@@ -15,14 +15,15 @@ function getHangarAccessVideoUrl(): string | null {
 /**
  * Hangar access video and flight documents for customer emails.
  *
- * PRIVATE: the video shows the hangar key box. Only include this block for
- * pilots who are cleared to fly and have a confirmed rental booking. Never add
- * it to checkout or admin emails. The video row is left out until
- * HANGAR_ACCESS_VIDEO_URL is set.
+ * PRIVATE: the video shows the hangar key box. Only include it for a cleared
+ * pilot with a confirmed rental, or a customer whose checkout an admin has
+ * confirmed. Never add it to admin emails or to requests nobody has reviewed;
+ * use { includeVideo: false } there, since the documents are public. The video
+ * is also left out until HANGAR_ACCESS_VIDEO_URL is set.
  */
-export function flightResourcesHtml(): string {
+export function flightResourcesHtml({ includeVideo = true }: { includeVideo?: boolean } = {}): string {
   const appUrl = getAppUrl().replace(/\/$/, '')
-  const videoUrl = getHangarAccessVideoUrl()
+  const videoUrl = includeVideo ? getHangarAccessVideoUrl() : null
   const link = (href: string, label: string) =>
     `<a href="${escapeHtml(href)}" style="color:#1a4fd6;font-weight:600;">${escapeHtml(label)}</a>`
 

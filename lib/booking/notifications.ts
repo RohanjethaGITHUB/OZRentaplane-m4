@@ -545,7 +545,8 @@ export async function notifyProxyBookingCreated(opts: {
       date,
       time,
     },
-    { includeFlightResources: opts.bookingType === 'standard' && opts.pilotCleared === true },
+    // An admin-made checkout is confirmed straight away, after its documents are approved.
+    { includeFlightResources: opts.bookingType === 'checkout' || opts.pilotCleared === true },
   )
 
   await sendEmail({

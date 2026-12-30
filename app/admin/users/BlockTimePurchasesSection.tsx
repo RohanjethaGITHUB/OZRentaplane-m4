@@ -7,6 +7,7 @@ import { refundBlockTimePurchase } from '@/app/actions/block-time'
 
 import { formatDateFromISO } from '@/lib/formatDateTime'
 import { LoadingButtonContent } from '@/components/ui/Spinner'
+import type { AdminBlockTimeFlightInvoice } from './BlockTimeUnpaidInvoicesAlert'
 
 export type AdminBlockTimePurchase = {
   id: string
@@ -23,6 +24,20 @@ export type AdminBlockTimePurchase = {
   refunded_at: string | null
   refund_stripe_id: string | null
   stripe_payment_intent_id: string | null
+  package_name: string
+}
+
+export type AdminBlockTimeTopup = {
+  id: string
+  purchase_id: string
+  hours_added: number
+  rate_per_hour: number
+  amount_paid: number
+  validity_extension_days: number
+  hours_remaining_before: number
+  hours_remaining_after: number
+  expires_at_after: string
+  created_at: string
   package_name: string
 }
 
@@ -43,7 +58,16 @@ function aud(value: number): string {
   return value.toLocaleString('en-AU', { style: 'currency', currency: 'AUD', minimumFractionDigits: 2 })
 }
 
-export default function BlockTimePurchasesSection({ purchases }: { purchases: AdminBlockTimePurchase[] }) {
+/** Each package with its own top-ups and flights. Hidden until the customer buys block time. */
+export default function BlockTimePurchasesSection({
+  purchases,
+  topups,
+  flightInvoices,
+}: {
+  purchases: AdminBlockTimePurchase[]
+  topups: AdminBlockTimeTopup[]
+  flightInvoices: AdminBlockTimeFlightInvoice[]
+}) {
   const router = useRouter()
   const [confirmTarget, setConfirmTarget] = useState<AdminBlockTimePurchase | null>(null)
   const [result, setResult] = useState<{ kind: 'success' | 'error'; message: string } | null>(null)
@@ -74,6 +98,8 @@ export default function BlockTimePurchasesSection({ purchases }: { purchases: Ad
     })
   }
 
+  if (purchases.length === 0) return null
+
   return (
     <div className="bg-white border border-[#152d5a]/10 rounded-2xl p-5 mt-3">
       <h4 className="text-[11px] uppercase tracking-widest font-semibold text-[#4b6390] mb-3">Block time purchases</h4>
@@ -90,10 +116,11 @@ export default function BlockTimePurchasesSection({ purchases }: { purchases: Ad
         </div>
       ) : null}
 
-      {purchases.length === 0 ? (
-        <p className="text-[12px] text-[#4b6390]">No block time purchases yet.</p>
-      ) : (
-        purchases.map((purchase) => {
+      {purchases.map((purchase) => {
+          const purchaseTopups = topups.filter((topup) => topup.purchase_id === purchase.id)
+          const flights = flightInvoices.filter(
+            (invoice) => invoice.kind === 'usage' && invoice.block_time_purchase_id === purchase.id,
+          )
           // hours_remaining includes free bonus hours, so compare against paid + bonus.
           const hoursUsed = Math.round((Number(purchase.hours_purchased) + Number(purchase.bonus_hours ?? 0) - Number(purchase.hours_remaining)) * 100) / 100
           const isUntouched = purchase.status === 'active' && hoursUsed === 0
@@ -111,10 +138,8 @@ export default function BlockTimePurchasesSection({ purchases }: { purchases: Ad
                       : null
 
           return (
-            <div
-              key={purchase.id}
-              className="flex flex-col gap-2 py-3 border-b border-[#152d5a]/8 last:border-b-0 sm:flex-row sm:items-center sm:justify-between"
-            >
+            <div key={purchase.id} className="py-3 border-b border-[#152d5a]/10 last:border-b-0">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-[14px] font-semibold text-[#152d5a]">{purchase.package_name}</p>
@@ -156,9 +181,45 @@ export default function BlockTimePurchasesSection({ purchases }: { purchases: Ad
                 ) : null}
               </div>
             </div>
+
+              {purchaseTopups.length > 0 ? (
+                <details className="mt-2 rounded-xl bg-[#f8fbff] px-4 py-2.5 text-[12px] text-[#4b6390]">
+                  <summary className="cursor-pointer font-semibold text-[#152d5a]">Top-ups ({purchaseTopups.length})</summary>
+                  {purchaseTopups.map((topup) => (
+                    <div key={topup.id} className="flex justify-between gap-3 pt-2">
+                      <span>
+                        {shortDate(topup.created_at)} · +{Number(topup.hours_added).toFixed(1)}h at ${Number(topup.rate_per_hour).toFixed(0)}/hr ·
+                        balance {Number(topup.hours_remaining_before).toFixed(1)}h → {Number(topup.hours_remaining_after).toFixed(1)}h ·
+                        expiry extended to {shortDate(topup.expires_at_after)}
+                      </span>
+                      <span className="shrink-0 font-semibold text-[#152d5a]">{aud(Number(topup.amount_paid))}</span>
+                    </div>
+                  ))}
+                </details>
+              ) : null}
+
+              {flights.length > 0 ? (
+                <details className="mt-2 rounded-xl bg-[#f8fbff] px-4 py-2.5 text-[12px] text-[#4b6390]">
+                  <summary className="cursor-pointer font-semibold text-[#152d5a]">Flights paid with these hours ({flights.length})</summary>
+                  {flights.map((flight) => (
+                    <div key={flight.id} className="flex justify-between gap-3 pt-2">
+                      <span>
+                        {shortDate(flight.created_at)} · {flight.invoice_number}
+                        {flight.pdf_url ? (
+                          <>
+                            {' · '}
+                            <a href={flight.pdf_url} target="_blank" rel="noreferrer" className="text-[#1a4fd6] underline underline-offset-2">PDF</a>
+                          </>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0">{aud(flight.total)} of prepaid hours</span>
+                    </div>
+                  ))}
+                </details>
+              ) : null}
+            </div>
           )
-        })
-      )}
+        })}
 
       <ConfirmModal
         open={confirmTarget !== null}

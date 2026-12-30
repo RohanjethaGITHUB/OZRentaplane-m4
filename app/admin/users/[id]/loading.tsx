@@ -1,7 +1,7 @@
 // Skeleton for /admin/users/[id] detail page
 export default function UserDetailLoading() {
   return (
-    <div className="pt-8 pr-10 pb-20 pl-10 animate-pulse">
+    <div className="pt-3 px-4 pb-20 sm:pt-6 sm:px-10 lg:pt-8 animate-pulse">
       {/* Back button */}
       <div className="mb-10 h-4 w-28 bg-white/[0.05] rounded" />
 

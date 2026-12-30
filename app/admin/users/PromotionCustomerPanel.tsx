@@ -59,27 +59,32 @@ export default function PromotionCustomerPanel({ customerId }: { customerId: str
 
   const availableCredits = summary?.credits.filter((c) => c.status === 'available') ?? []
 
+  // Bonus hours are added to a package, so that box only appears once there is one.
+  const hasBonusHours = Boolean(summary && (summary.purchases.length > 0 || summary.grants.length > 0))
+
   return (
-    <div className="rounded-2xl border border-[#152d5a]/10 bg-white p-5 shadow-sm">
+    <div className="mt-3 rounded-2xl border border-[#152d5a]/10 bg-white p-5">
       <div className="flex items-center gap-2">
         <span className="material-symbols-outlined text-[18px] text-amber-600">redeem</span>
-        <h4 className="text-[13px] font-semibold uppercase tracking-[0.05em] text-[#152d5a]">Bonus hours &amp; free checkout</h4>
+        <h4 className="text-[11px] font-semibold uppercase tracking-widest text-[#4b6390]">{hasBonusHours ? 'Bonus hours & free checkout' : 'Free checkout'}</h4>
       </div>
       <p className="mt-1 text-xs text-[#4b6390]">
-        Campaign extras for this customer, plus case-by-case hours you agree with them directly (not advertised).
+        {hasBonusHours
+          ? 'Give this customer extra hours or a free checkout flight. These are not advertised.'
+          : 'Give this customer a free checkout flight. Bonus hours can be added once they have a block time package.'}
       </p>
 
       {loadError ? <p className="mt-4 text-sm text-red-700">{loadError}</p> : null}
       {!summary && !loadError ? <p className="mt-4 text-sm text-[#4b6390]">Loading…</p> : null}
 
       {summary ? (
-        <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className={`mt-3 grid grid-cols-1 gap-3 ${hasBonusHours ? 'lg:grid-cols-2' : ''}`}>
           {/* Free checkout */}
-          <div className="rounded-xl border border-[#152d5a]/8 bg-[#f8fbff] p-4">
-            <p className="text-xs font-bold uppercase tracking-wide text-[#152d5a]">Free checkout credits</p>
-            {summary.credits.length === 0 ? (
-              <p className="mt-2 text-sm text-[#4b6390]">None.</p>
-            ) : (
+          <div className={hasBonusHours ? 'rounded-xl border border-[#152d5a]/10 bg-[#f8fbff] p-4' : ''}>
+            {hasBonusHours ? (
+              <p className="text-xs font-bold uppercase tracking-wide text-[#152d5a]">Free checkout credits</p>
+            ) : null}
+            {summary.credits.length > 0 ? (
               <ul className="mt-2 space-y-2">
                 {summary.credits.map((c) => (
                   <li key={c.id} className="flex items-center justify-between gap-3 text-sm">
@@ -111,13 +116,13 @@ export default function PromotionCustomerPanel({ customerId }: { customerId: str
                   </li>
                 ))}
               </ul>
-            )}
+            ) : null}
             {availableCredits.length > 0 ? (
               <p className="mt-3 text-xs text-emerald-800">
                 The next checkout outcome you record for this pilot will be covered automatically ($0).
               </p>
             ) : null}
-            <div className="mt-4 flex gap-2">
+            <div className={`flex flex-col gap-2 sm:flex-row ${hasBonusHours || summary.credits.length > 0 ? 'mt-3' : ''}`}>
               <input
                 value={creditReason}
                 onChange={(e) => setCreditReason(e.target.value)}
@@ -136,6 +141,7 @@ export default function PromotionCustomerPanel({ customerId }: { customerId: str
           </div>
 
           {/* Bonus hours */}
+          {hasBonusHours ? (
           <div className="rounded-xl border border-amber-200/70 bg-[#fffdf7] p-4">
             <p className="text-xs font-bold uppercase tracking-wide text-[#152d5a]">Add bonus hours</p>
             {summary.purchases.length === 0 ? (
@@ -184,6 +190,7 @@ export default function PromotionCustomerPanel({ customerId }: { customerId: str
               </ul>
             ) : null}
           </div>
+          ) : null}
         </div>
       ) : null}
 

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { proxyBookingConfirmedEmail, rentalBookingConfirmedCustomerEmail, adminRentalBookingConfirmedEmail } from '../../lib/email/templates/booking'
+import { checkoutConfirmedEmail, checkoutRequestReceivedEmail } from '../../lib/email/templates/checkout'
 import { upcomingFlightReminderCustomerEmail } from '../../lib/email/templates/reminders'
 
 const VIDEO = 'https://example.supabase.co/storage/v1/object/sign/private/video.mp4?token=abc'
@@ -26,8 +27,23 @@ test('confirmed rental email and cleared reminder include the video and document
   }
 })
 
-test('checkout, uncleared and admin emails never include the video', () => {
-  for (const html of [reminder('checkout', true), reminder('standard', false), reminder('standard'), proxyBookingConfirmedEmail({}).html, adminRentalBookingConfirmedEmail(booking).html]) {
+test('confirmed checkout email and reminder welcome the customer and include the video and documents', () => {
+  const confirmed = checkoutConfirmedEmail({ customerName: 'Sam', time: 't', aircraft: 'a' }, { includeFlightResources: true }).html
+  for (const html of [confirmed, reminder('checkout', true)]) {
+    assert.ok(html.includes('welcome to OZ Rent A Plane'))
+    assert.ok(html.includes(VIDEO))
+    assert.ok(html.includes(DOC))
+  }
+})
+
+test('an unreviewed checkout request gets the documents but not the video', () => {
+  const { html } = checkoutRequestReceivedEmail({ customerName: 'Sam' })
+  assert.ok(html.includes(DOC))
+  assert.ok(!html.includes(VIDEO))
+})
+
+test('unconfirmed, uncleared and admin emails never include the video', () => {
+  for (const html of [reminder('checkout', false), checkoutConfirmedEmail({ time: 't', aircraft: 'a' }).html, reminder('standard', false), reminder('standard'), proxyBookingConfirmedEmail({}).html, adminRentalBookingConfirmedEmail(booking).html]) {
     assert.ok(!html.includes(VIDEO))
     assert.ok(!html.includes(DOC))
   }

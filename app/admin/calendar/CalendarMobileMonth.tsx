@@ -91,7 +91,7 @@ export default function CalendarMobileMonth({
               onClick={() => onSelectDate(dateKey)}
               aria-pressed={isSelected}
               aria-label={getDateLabel(dateKey, dailyEvents.length, isToday, isSelected)}
-              className={`flex aspect-square min-h-[44px] flex-col items-center justify-between rounded-[12px] px-1 py-1 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a4fd6]/35 ${
+              className={`flex h-12 w-full min-w-0 flex-col sm:h-auto sm:min-h-[44px] sm:aspect-square items-center justify-between rounded-[12px] px-1 py-1 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a4fd6]/35 ${
                 isSelected
                   ? 'bg-[#1268f3] text-white shadow-md font-bold'
                   : isToday

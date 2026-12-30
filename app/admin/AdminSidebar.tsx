@@ -78,17 +78,18 @@ const NAV_GROUPS: NavGroupType[] = [
     href: '/admin/calendar',
     icon: 'calendar_month',
   },
-  {
-    title: 'Aircraft',
-    href: '/admin/aircraft',
-    icon: 'airlines',
-    items: [
-      { label: 'Aircraft Overview', href: '/admin/aircraft' },
-      { label: 'Flight Log', href: '/admin/aircraft/flight-log' },
-      { label: 'Availability & Blocks', href: '/admin/aircraft/availability' },
-      { label: 'Maintenance / Squawks', href: '/admin/aircraft/maintenance' },
-    ],
-  },
+  // Hidden for now: the Aircraft part will be worked on later. Uncomment this and the Communication section below to bring it back.
+  // {
+  //   title: 'Aircraft',
+  //   href: '/admin/aircraft',
+  //   icon: 'airlines',
+  //   items: [
+  //     { label: 'Aircraft Overview', href: '/admin/aircraft' },
+  //     { label: 'Flight Log', href: '/admin/aircraft/flight-log' },
+  //     { label: 'Availability & Blocks', href: '/admin/aircraft/availability' },
+  //     { label: 'Maintenance / Squawks', href: '/admin/aircraft/maintenance' },
+  //   ],
+  // },
   {
     title: 'Messages',
     href: '/admin/messages',
@@ -119,10 +120,11 @@ const NAV_SECTIONS: NavSectionType[] = [
     title: 'Fleet',
     groups: pickGroups('Calendar'),
   },
-  {
-    title: 'Communication',
-    groups: pickGroups('Aircraft'),
-  },
+  // Hidden for now, together with the Aircraft group above.
+  // {
+  //   title: 'Communication',
+  //   groups: pickGroups('Aircraft'),
+  // },
   {
     title: 'Admin',
     groups: pickGroups('Messages', 'Xero Settings'),

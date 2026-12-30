@@ -11,6 +11,7 @@ import {
   type CustomerFilterKey,
   type CustomerLifecycleStatus,
 } from '@/app/admin/customers/customer-status'
+import { rowReasonForView } from '@/app/admin/customers/row-reason'
 
 type Row = {
   id: string
@@ -21,6 +22,7 @@ type Row = {
   lifecycleStatus: CustomerLifecycleStatus
   needsAttention: boolean
   attentionReason: string | null
+  paymentReason: string | null
   hasPendingPaymentProof?: boolean
 }
 
@@ -172,7 +174,21 @@ function toneValueClass(tone: SummaryTone) {
   return 'text-blue-700'
 }
 
-function getRowPresentation(row: Row): RowPresentation {
+function getRowPresentation(row: Row, view: CustomerFilterKey): RowPresentation & { description: string; reviewBelow: string | null } {
+  const { showReview, reviewBelow } = rowReasonForView(row, view)
+  const statusText = getCustomerDerivedStatusMeta(row.lifecycleStatus).description
+  return {
+    ...getRowBadge(row, showReview),
+    description: showReview
+      ? row.attentionReason ?? statusText
+      : row.hasPendingPaymentProof
+        ? 'Customer submitted bank transfer proof. Verify the receipt and confirm payment.'
+        : row.paymentReason ?? statusText,
+    reviewBelow: reviewBelow ? row.attentionReason : null,
+  }
+}
+
+function getRowBadge(row: Row, showReview: boolean): RowPresentation {
   if (row.lifecycleStatus === 'blocked') {
     return {
       badgeLabel: 'Blocked',
@@ -183,7 +199,7 @@ function getRowPresentation(row: Row): RowPresentation {
       iconWrapClass: 'bg-red-50 border-red-100',
     }
   }
-  if (row.needsAttention) {
+  if (showReview) {
     return {
       badgeLabel: 'Needs Review',
       badgeToneClass: 'border-orange-200 bg-orange-50 text-orange-700',
@@ -581,8 +597,7 @@ export default function CustomerDirectoryTable({
                 <div className="hidden lg:block">
                   <div className="divide-y divide-[rgba(12,35,64,0.08)]">
                     {visibleRows.map((row) => {
-                      const status = getCustomerDerivedStatusMeta(row.lifecycleStatus)
-                      const presentation = getRowPresentation(row)
+                      const presentation = getRowPresentation(row, activeFilter)
                       const phoneText = formatPhone(row.phone)
                       const callablePhone = getCallablePhone(row.phone)
                       const initials = getCustomerInitials(row.fullName)
@@ -623,12 +638,11 @@ export default function CustomerDirectoryTable({
                                 {presentation.badgeLabel}
                               </span>
                               <p className="mt-2 max-w-[28rem] text-[13px] leading-[1.45] text-[var(--admin-text-muted)]">
-                                {row.needsAttention
-                                  ? row.attentionReason ?? status.description
-                                  : row.hasPendingPaymentProof
-                                    ? 'Customer submitted bank transfer proof. Verify the receipt and confirm payment.'
-                                    : status.description}
+                                {presentation.description}
                               </p>
+                              {presentation.reviewBelow ? (
+                                <p className="mt-1 max-w-[28rem] text-[12.5px] leading-[1.45] text-orange-700">Also needs review: {presentation.reviewBelow}</p>
+                              ) : null}
                             </div>
 
                             <div className="min-w-0 py-5 pr-6">
@@ -671,8 +685,7 @@ export default function CustomerDirectoryTable({
 
                 <div className="grid gap-3 lg:hidden">
                   {visibleRows.map((row) => {
-                    const status = getCustomerDerivedStatusMeta(row.lifecycleStatus)
-                    const presentation = getRowPresentation(row)
+                    const presentation = getRowPresentation(row, activeFilter)
                     const phoneText = formatPhone(row.phone)
                     const callablePhone = getCallablePhone(row.phone)
                     const href = customerDetailHref(row.id)
@@ -713,12 +726,11 @@ export default function CustomerDirectoryTable({
                           </div>
 
                           <p className="text-[13px] leading-[1.45] text-[var(--admin-text-muted)]">
-                            {row.needsAttention
-                              ? row.attentionReason ?? status.description
-                              : row.hasPendingPaymentProof
-                                ? 'Customer submitted bank transfer proof. Verify the receipt and confirm payment.'
-                                : status.description}
+                            {presentation.description}
                           </p>
+                          {presentation.reviewBelow ? (
+                            <p className="-mt-3 max-w-[28rem] text-[12.5px] leading-[1.45] text-orange-700">Also needs review: {presentation.reviewBelow}</p>
+                          ) : null}
 
                           <div className="grid gap-2 text-[13px] sm:grid-cols-2">
                             {callablePhone ? (

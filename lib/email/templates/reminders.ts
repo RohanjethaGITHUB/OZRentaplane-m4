@@ -46,12 +46,12 @@ export function upcomingFlightReminderCustomerEmail(params: {
   bookingType: 'standard' | 'checkout' | string
   hoursUntilFlight: number
   bookingId: string
-  /** True only for a cleared pilot with a confirmed rental booking. */
+  /** True only for a cleared pilot's confirmed rental, or a checkout confirmed by an admin. */
   includeFlightResources?: boolean
 }) {
   const { pilotName, bookingRef, aircraft, date, time, bookingType, hoursUntilFlight, bookingId } = params
   const isCheckout = bookingType === 'checkout'
-  const flightResources = params.includeFlightResources && !isCheckout ? flightResourcesHtml() : ''
+  const flightResources = params.includeFlightResources ? flightResourcesHtml() : ''
   const bookingTypeLabel = isCheckout ? 'Checkout Flight' : 'Rental Flight'
   const timeframeLabel = hoursUntilFlight <= 18 ? '12 Hours' : '48 Hours'
 
@@ -83,7 +83,7 @@ export function upcomingFlightReminderCustomerEmail(params: {
     subject: `Upcoming Flight Reminder: ${timeframeLabel} to departure (${bookingRef}) — OZ Rent A Plane`,
     html: renderBaseTemplate({
       headline: `Upcoming Flight Reminder (${timeframeLabel} Away)`,
-      message: `Hi ${pilotName || 'Pilot'}, this is a reminder for your upcoming ${bookingTypeLabel.toLowerCase()} departing in approximately ${hoursUntilFlight} hours:`,
+      message: `Hi ${pilotName || 'Pilot'}, ${isCheckout ? 'welcome to OZ Rent A Plane! We look forward to flying with you. This' : 'this'} is a reminder for your upcoming ${bookingTypeLabel.toLowerCase()} departing in approximately ${hoursUntilFlight} hours:`,
       details: [
         { label: 'Booking Reference', value: bookingRef },
         { label: 'Flight Type', value: bookingTypeLabel },

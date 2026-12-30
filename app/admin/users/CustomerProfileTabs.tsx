@@ -11,10 +11,11 @@ import AdminChatPanel from './AdminChatPanel'
 import UnblockCustomerButton from './UnblockCustomerButton'
 import { CLEARANCE_ACTION } from './clearance-actions'
 import { DocumentReviewCards } from './VerdictPanel'
-import BlockTimePurchasesSection, { type AdminBlockTimePurchase } from './BlockTimePurchasesSection'
+import BlockTimePurchasesSection, { type AdminBlockTimePurchase, type AdminBlockTimeTopup } from './BlockTimePurchasesSection'
 import PromotionCustomerPanel from './PromotionCustomerPanel'
-import BlockTimeTopupsSection, { type AdminBlockTimeTopup } from './BlockTimeTopupsSection'
-import BlockTimeFlightInvoicesSection, { type AdminBlockTimeFlightInvoice } from './BlockTimeFlightInvoicesSection'
+import BlockTimeUnpaidInvoicesAlert, { type AdminBlockTimeFlightInvoice } from './BlockTimeUnpaidInvoicesAlert'
+import CustomerTransactionsSection, { audFromCents } from './CustomerTransactionsSection'
+import { summariseCustomerTransactions, type CustomerTransaction } from '@/lib/admin/customer-transactions'
 import { formatDateFromISO } from '@/lib/formatDateTime'
 
 type TimelineEvent = {
@@ -106,16 +107,6 @@ type AircraftLogRow = {
   aircraft: { registration: string; display_name: string | null } | { registration: string; display_name: string | null }[] | null
 }
 
-type CreditTransaction = {
-  id: string
-  entry_type: string
-  amount_cents: number
-  payment_method: string | null
-  invoice_source_type: string | null
-  note: string | null
-  created_at: string
-}
-
 type RecordedByAdminProfile = {
   data: {
     full_name: string | null
@@ -168,7 +159,8 @@ type Props = {
   } | null
   balanceCents: number
   totalRevenueCents: number
-  transactions: CreditTransaction[]
+  /** null when the transactions could not be loaded. */
+  transactions: CustomerTransaction[] | null
   totalBookingCount: number
   checkoutBookingCount: number
   standardBookingCount: number
@@ -305,6 +297,7 @@ export default function CustomerProfileTabs({
       ? requestedTab
       : 'overview'
 
+  const transactionSummary = transactions ? summariseCustomerTransactions(transactions) : null
   const initials = customerProfile.full_name?.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() ?? '??'
   const pendingRefundBookings = standardBookings.filter((b) => b.has_pending_refund)
   const pendingRefundCount = pendingRefundBookings.length
@@ -1045,7 +1038,7 @@ export default function CustomerProfileTabs({
       {activeTab === 'billing' && (
         <section>
           <h3 className="text-[11px] uppercase tracking-widest font-semibold text-[#4b6390] mb-3">Billing & credits</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="bg-white border border-[#152d5a]/10 rounded-2xl p-5">
               <p className="text-[11px] uppercase tracking-widest font-semibold text-[#4b6390]">Available credit</p>
               <p className="text-3xl font-semibold text-[#152d5a] mt-2">${(balanceCents / 100).toFixed(2)}</p>
@@ -1053,37 +1046,44 @@ export default function CustomerProfileTabs({
             </div>
 
             <div className="bg-white border border-[#152d5a]/10 rounded-2xl p-5">
-              <h4 className="text-[11px] uppercase tracking-widest font-semibold text-[#4b6390] mb-3">Transactions</h4>
-              {transactions.length === 0 ? (
-                <p className="text-[12px] text-[#4b6390]">No transactions yet.</p>
+              <p className="text-[11px] uppercase tracking-widest font-semibold text-[#4b6390]">Total paid</p>
+              <p className="text-3xl font-semibold text-[#152d5a] mt-2">
+                {transactionSummary ? audFromCents(transactionSummary.paidCents) : '—'}
+              </p>
+              {transactionSummary && transactionSummary.reviewCount > 0 ? (
+                <p className="mt-3 text-[12px] font-semibold text-amber-700">
+                  {audFromCents(transactionSummary.reviewCents)} awaiting review ({transactionSummary.reviewCount})
+                </p>
+              ) : null}
+              {transactionSummary && transactionSummary.unpaidCount > 0 ? (
+                <p className="mt-1 text-[12px] font-semibold text-rose-700">
+                  {audFromCents(transactionSummary.unpaidCents)} unpaid ({transactionSummary.unpaidCount})
+                </p>
+              ) : null}
+            </div>
+
+            <div className="bg-white border border-[#152d5a]/10 rounded-2xl p-5">
+              <p className="text-[11px] uppercase tracking-widest font-semibold text-[#4b6390]">Block time</p>
+              {activeBlockTime ? (
+                <>
+                  <p className="text-3xl font-semibold text-[#152d5a] mt-2">{activeBlockTime.hoursRemaining.toFixed(1)}h left</p>
+                  <p className="mt-3 text-[12px] text-[#4b6390]">
+                    ${activeBlockTime.ratePerHour.toFixed(0)}/hr · expires {shortDate(activeBlockTime.expiresAt)}
+                  </p>
+                </>
               ) : (
-                transactions.map((txn) => {
-                  const amount = txn.amount_cents / 100
-                  const isCredit = amount >= 0
-                  const sourceLabel = txn.invoice_source_type ? prettyStatus(txn.invoice_source_type) : null
-                  const paymentMethodLabel = txn.payment_method ? prettyStatus(txn.payment_method) : null
-                  const detailLabel = [sourceLabel, paymentMethodLabel].filter(Boolean).join(' · ')
-                  return (
-                    <div key={txn.id} className="flex justify-between items-center py-2 border-b border-[#152d5a]/8 last:border-b-0">
-                      <div>
-                        <p className="text-[12px] text-[#4b6390]">{prettyStatus(txn.entry_type)} · {shortDate(txn.created_at)}</p>
-                        {detailLabel || txn.note ? (
-                          <p className="mt-0.5 text-[11px] text-[#7c8aa7]">
-                            {[detailLabel, txn.note].filter(Boolean).join(' · ')}
-                          </p>
-                        ) : null}
-                      </div>
-                      <p className={`text-[12px] font-semibold ${isCredit ? 'text-[#166534]' : 'text-[#991b1b]'}`}>{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount)}</p>
-                    </div>
-                  )
-                })
+                <p className="mt-3 text-[13px] text-[#4b6390]">No active package.</p>
               )}
             </div>
           </div>
-          <BlockTimePurchasesSection purchases={blockTimePurchases} />
+          <BlockTimeUnpaidInvoicesAlert invoices={blockTimeFlightInvoices} />
+          <BlockTimePurchasesSection
+            purchases={blockTimePurchases}
+            topups={blockTimeTopups}
+            flightInvoices={blockTimeFlightInvoices}
+          />
           <PromotionCustomerPanel customerId={customerId} />
-          <BlockTimeTopupsSection topups={blockTimeTopups} />
-          <BlockTimeFlightInvoicesSection invoices={blockTimeFlightInvoices} />
+          <CustomerTransactionsSection transactions={transactions} />
         </section>
       )}
 
